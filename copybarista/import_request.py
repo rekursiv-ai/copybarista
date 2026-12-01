@@ -1442,6 +1442,7 @@ class ChangeRequestImporter:
                 destination=Path(exported),
                 force=True,
             )
+            _ = self._formatted(Path(exported), destination=Path(exported))
             base = self._formatted(self.public_base, destination=Path(base_dir))
             head = self._formatted(self.public_head, destination=Path(head_dir))
             lost: list[str] = []
@@ -1476,20 +1477,39 @@ class ChangeRequestImporter:
             )
 
     def _formatted(self, public: Path, *, destination: Path) -> TreeSnapshot:
-        """Return ``public`` as the export's format transforms leave it."""
-        # pragma: no mutate start -- Skipping a public checkout's history only saves time.
-        shutil.copytree(
-            public,
-            destination,
-            symlinks=True,
-            ignore=shutil.ignore_patterns(*VCS_DIRS),
-            dirs_exist_ok=True,
+        """Return ``public`` formatted as export does, magic trailing commas collapsed."""
+        if public != destination:
+            # pragma: no mutate start -- Skipping a public checkout's history only saves time.
+            shutil.copytree(
+                public,
+                destination,
+                symlinks=True,
+                ignore=shutil.ignore_patterns(*VCS_DIRS),
+                dirs_exist_ok=True,
+            )
+            # pragma: no mutate end
+        formatters = tuple(
+            t for t in self.config.transforms if t.type in FORMAT_TRANSFORMS
         )
-        # pragma: no mutate end
-        _ = apply_transforms(
-            destination,
-            tuple(t for t in self.config.transforms if t.type in FORMAT_TRANSFORMS),
-        )
+        _ = apply_transforms(destination, formatters)
+        # The import re-wraps a line the longer source name pushes past the width,
+        # and the trailing comma ruff adds keeps it wrapped on export. Collapsing
+        # every magic trailing comma makes wrapping alone never read as a change.
+        for transform in formatters:
+            if transform.type == "ruff_format":
+                CommandRunner().run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "ruff",
+                        "format",
+                        "--no-cache",
+                        "--config",
+                        "format.skip-magic-trailing-comma = true",
+                        transform.path,
+                    ],
+                    cwd=destination,
+                )
         return TreeSnapshot.from_root(destination)
 
     # A rendered ``pyproject.toml`` is compared by content: folding a public edit
