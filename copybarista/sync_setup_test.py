@@ -126,10 +126,7 @@ def test_sync_toml_round_trips_every_setting(tmp_path: Path):
 
 def _site_settings() -> SyncSettings:
     """Return settings for a tree that is no Python package, such as a site."""
-    return _settings(
-        python_package=False,
-        skip_source_validation=True,
-    )
+    return _settings(python_package=False, skip_source_validation=True)
 
 
 def test_a_tree_that_is_no_python_package_scaffolds_no_python_ci(tmp_path: Path):
@@ -272,9 +269,7 @@ def test_check_sync_config_accepts_generated_scaffold(tmp_path: Path):
     check_sync_config(root=tmp_path)
 
 
-def test_check_sync_config_accepts_config_relying_on_default_excludes(
-    tmp_path: Path,
-):
+def test_check_sync_config_accepts_config_relying_on_default_excludes(tmp_path: Path):
     # A config that omits the Python-artifact patterns from [files].exclude is
     # valid when it opts into the default set. Only the control-file exclusions
     # (not covered by the default) remain mandatory.
@@ -376,9 +371,7 @@ def test_check_sync_config_rejects_missing_public_import_workflow(tmp_path: Path
         check_sync_config(root=tmp_path)
 
 
-def test_check_sync_config_rejects_missing_package_validation_workflow(
-    tmp_path: Path,
-):
+def test_check_sync_config_rejects_missing_package_validation_workflow(tmp_path: Path):
     write_sync_scaffold(root=tmp_path, settings=_settings())
     (tmp_path / ".github/workflows/package-validation.yml").unlink()
 
@@ -465,9 +458,7 @@ def _setup_steps(workflow: str) -> list[tuple[str, object]]:
     ],
     ids=["validation", "validation matrix", "export", "import"],
 )
-def test_setup_uv_runs_the_python_setup_python_installed(
-    render: Callable[[], str],
-):
+def test_setup_uv_runs_the_python_setup_python_installed(render: Callable[[], str]):
     steps = _setup_steps(render())
     installed = [version for action, version in steps if "setup-python" in action]
 
@@ -507,9 +498,7 @@ def test_check_sync_config_reports_malformed_workflow_yaml(tmp_path: Path):
         check_sync_config(root=tmp_path)
 
 
-def test_check_sync_config_reports_malformed_package_validation_yaml(
-    tmp_path: Path,
-):
+def test_check_sync_config_reports_malformed_package_validation_yaml(tmp_path: Path):
     write_sync_scaffold(root=tmp_path, settings=_settings())
     (tmp_path / ".github/workflows/package-validation.yml").write_text(
         "jobs: [\n",
@@ -969,9 +958,7 @@ def test_load_sync_settings_without_a_sync_table_names_the_first_setting(
     assert str(raised.value) == "copybarista.sync.toml must define sync.package_name."
 
 
-def test_load_sync_settings_reads_no_forbidden_text_when_none_is_listed(
-    tmp_path: Path,
-):
+def test_load_sync_settings_reads_no_forbidden_text_when_none_is_listed(tmp_path: Path):
     config = tmp_path / "copybarista.sync.toml"
     config.write_text(
         """
@@ -1699,9 +1686,7 @@ def test_apt_steps_cache_debs_and_serve_postgresql_from_pgdg(
     ``postgresql`` must never reach the distro install line: the metapackage
     would pull Ubuntu's older major beside PGDG's pinned one.
     """
-    workflow = render(
-        _settings(system_packages=("ripgrep", "postgresql")),
-    )
+    workflow = render(_settings(system_packages=("ripgrep", "postgresql")))
     steps = _job_steps(workflow, job=job)
     cache = steps[
         _step_index(steps, lambda step: step.get("name") == "Cache apt packages")
@@ -1840,9 +1825,7 @@ def test_the_export_frees_its_slot_before_public_ci(tmp_path: Path, app: bool):
         "group": "copybarista-export-${{ github.workflow }}-${{ github.ref }}",
         "cancel-in-progress": False,
     }
-    assert export["outputs"] == {
-        "merged-sha": "${{ steps.export.outputs.merged-sha }}",
-    }
+    assert export["outputs"] == {"merged-sha": "${{ steps.export.outputs.merged-sha }}"}
     assert ci["name"] == "loop→configgle public CI"
     assert ci["needs"] == "export-pr"
     assert ci["if"] == "needs.export-pr.outputs.merged-sha != ''"
@@ -1926,10 +1909,7 @@ def test_export_workflow_passes_pr_replay_flags():
 
 
 def test_export_workflow_can_refresh_public_lockfile():
-    workflow = export_workflow(
-        _settings(refresh_public_lockfile=True),
-        inputs=(),
-    )
+    workflow = export_workflow(_settings(refresh_public_lockfile=True), inputs=())
 
     assert "--refresh-public-lockfile" in workflow
 
@@ -1965,19 +1945,14 @@ def test_export_workflow_can_run_release_check_script():
 
 
 def test_import_workflow_can_ignore_generated_public_lockfile():
-    workflow = import_workflow(
-        _settings(refresh_public_lockfile=True),
-    )
+    workflow = import_workflow(_settings(refresh_public_lockfile=True))
 
     assert "--refresh-public-lockfile" in workflow
 
 
 def test_export_workflow_can_guard_sync_token_login():
     sync_actor = "rekursiv-bot"
-    workflow = export_workflow(
-        _settings(sync_token_login=sync_actor),
-        inputs=(),
-    )
+    workflow = export_workflow(_settings(sync_token_login=sync_actor), inputs=())
 
     assert 'COPYBARISTA_SYNC_TOKEN_LOGIN: "rekursiv-bot"' in workflow
     assert "gh api user --jq .login" in workflow
@@ -2442,9 +2417,7 @@ def test_import_workflow_skips_a_push_the_source_already_reflects():
 
 def test_import_workflow_gates_every_import_step_on_the_refs_decision():
     """A skipped push must not check out, validate, import, or open a PR."""
-    steps = _import_steps(
-        import_workflow(_settings(system_packages=("git",))),
-    )
+    steps = _import_steps(import_workflow(_settings(system_packages=("git",))))
     refs = _step_index(steps, lambda step: step.get("id") == "refs")
 
     assert [
@@ -2476,9 +2449,7 @@ def test_import_workflow_keeps_import_token_off_public_code_steps():
 
 
 def test_import_workflow_quotes_sync_label():
-    workflow = import_workflow(
-        _settings(sync_label="Configgle's Core"),
-    )
+    workflow = import_workflow(_settings(sync_label="Configgle's Core"))
 
     assert 'COPYBARISTA_SYNC_LABEL: "Configgle\'s Core"' in workflow
 
@@ -2490,10 +2461,7 @@ def _scaffold_with_import_workflow(
     edit: Callable[[str], str],
 ) -> None:
     """Scaffold a package, then rewrite its generated import workflow."""
-    write_sync_scaffold(
-        root=tmp_path,
-        settings=_settings(system_packages=packages),
-    )
+    write_sync_scaffold(root=tmp_path, settings=_settings(system_packages=packages))
     workflow = tmp_path / ".github/workflows/configgle-to-loop.yml"
     workflow.write_text(edit(workflow.read_text(encoding="utf-8")), encoding="utf-8")
 
@@ -2801,10 +2769,7 @@ def test_check_sync_config_lists_every_missing_workflow(tmp_path: Path):
 def test_check_sync_config_requires_the_lockfile_flag_a_refreshing_import_passes(
     tmp_path: Path,
 ):
-    write_sync_scaffold(
-        root=tmp_path,
-        settings=_settings(refresh_public_lockfile=True),
-    )
+    write_sync_scaffold(root=tmp_path, settings=_settings(refresh_public_lockfile=True))
     check_sync_config(root=tmp_path)
     workflow = tmp_path / ".github/workflows/configgle-to-loop.yml"
     workflow.write_text(

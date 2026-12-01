@@ -191,10 +191,7 @@ def test_derive_carries_comments_in_an_out_of_order_table(target: str):
 
 @pytest.mark.parametrize(
     "target",
-    [
-        "[t]\na = 1\n\n# About u.\n[u]\nb = 2\n",
-        "[t]\na = 1\n\n# Other.\n[u]\nb = 2\n",
-    ],
+    ["[t]\na = 1\n\n# About u.\n[u]\nb = 2\n", "[t]\na = 1\n\n# Other.\n[u]\nb = 2\n"],
 )
 def test_derive_carries_a_header_comment_of_a_shared_table(target: str):
     _assert_round_trip(_doc("[t]\na = 1\n\n[u]\nb = 2\n"), target)
@@ -202,11 +199,7 @@ def test_derive_carries_a_header_comment_of_a_shared_table(target: str):
 
 @pytest.mark.parametrize(
     "target",
-    [
-        "# Top.\n\n[t]\na = 2\n",
-        "# Changed.\n\n[t]\na = 2\n# End.\n",
-        "[t]\na = 2\n",
-    ],
+    ["# Top.\n\n[t]\na = 2\n", "# Changed.\n\n[t]\na = 2\n# End.\n", "[t]\na = 2\n"],
 )
 def test_derive_carries_the_header_and_footer_comments(target: str):
     _assert_round_trip(_doc("# Top.\n\n[t]\na = 1\n\n# End.\n"), target)
@@ -235,11 +228,7 @@ def test_derive_escapes_a_key_spelled_like_an_operator(target: str):
 
 @pytest.mark.parametrize(
     "target",
-    [
-        'a = ["x", "y", "x"]\n',
-        'a = ["x", "x", "y"]\n',
-        'a = ["y"]\n',
-    ],
+    ['a = ["x", "y", "x"]\n', 'a = ["x", "x", "y"]\n', 'a = ["y"]\n'],
 )
 def test_derive_counts_repeated_entries(target: str):
     _assert_round_trip(_doc('a = ["x", "y"]\n'), target)
@@ -248,10 +237,7 @@ def test_derive_counts_repeated_entries(target: str):
 @pytest.mark.parametrize(
     ("target", "delta"),
     [
-        (
-            "[[i]]\nn = 1\n\n[[i]]\nn = 3\n",
-            {"-i": [{"n": 2}], "+i": [{"n": 3}]},
-        ),
+        ("[[i]]\nn = 1\n\n[[i]]\nn = 3\n", {"-i": [{"n": 2}], "+i": [{"n": 3}]}),
         ("[[i]]\nn = 2\n\n[[i]]\nn = 1\n", {"i": [{"n": 2}, {"n": 1}]}),
         ("[[i]]\nn = 1\n\n[[i]]\nn = 1\n", {"i": [{"n": 1}, {"n": 1}]}),
         ("[[i]]\nn = 1\n", {"-i": [{"n": 2}]}),
@@ -285,16 +271,10 @@ def test_derive_and_render_leave_their_inputs_untouched(target: str):
 
 @pytest.mark.parametrize(
     "target",
-    [
-        "[t]\na = 1\n\n# About u.\n[u]\nb = 2\n",
-        "[t]\na = 1\n# About u.\n[u]\nb = 2\n",
-    ],
+    ["[t]\na = 1\n\n# About u.\n[u]\nb = 2\n", "[t]\na = 1\n# About u.\n[u]\nb = 2\n"],
 )
 def test_derive_adds_a_table_with_its_own_comment_once(target: str):
-    out = render(
-        _doc("[t]\na = 1\n"),
-        derive(_doc("[t]\na = 1\n"), _doc(target)),
-    )
+    out = render(_doc("[t]\na = 1\n"), derive(_doc("[t]\na = 1\n"), _doc(target)))
     assert out.count("# About u.") == 1
     assert out.index("# About u.") < out.index("[u]")
     assert "\n\n\n" not in out
@@ -398,10 +378,7 @@ def test_render_handles_documents_without_keys(base: str, delta: str, expected: 
 
 @pytest.mark.parametrize(
     ("base", "expected"),
-    [
-        ("a = [ ]\n", 'a = ["x"]\n'),
-        ('a = [ "w" ]\n', 'a = [ "w", "x" ]\n'),
-    ],
+    [("a = [ ]\n", 'a = ["x"]\n'), ('a = [ "w" ]\n', 'a = [ "w", "x" ]\n')],
 )
 def test_render_appends_to_a_spaced_one_line_list(base: str, expected: str):
     assert render(_doc(base), _doc('"+a" = ["x"]\n')) == expected
@@ -543,12 +520,7 @@ def test_derive_reproduces_every_owned_edit(name: str):
 
 @pytest.mark.parametrize(
     "delta",
-    [
-        "[t]\nb = 2\n",
-        "[t.u]\nc = 3\n",
-        '[t]\n"+l" = [1]\n',
-        "[t]\na = 9\n",
-    ],
+    ["[t]\nb = 2\n", "[t.u]\nc = 3\n", '[t]\n"+l" = [1]\n', "[t]\na = 9\n"],
 )
 def test_render_never_indents_a_key_under_a_commented_header(delta: str):
     base = _doc("# Top note.\n\n# About t, with spaces.\n[t]\na = 1\n")
@@ -825,11 +797,7 @@ def test_render_replaces_a_value_together_with_its_leading_comment():
 
 @pytest.mark.parametrize(
     ("before", "after"),
-    [
-        ("# Old.\n", "# New.\n"),
-        ("# Old.\n", ""),
-        ("", "# New.\n"),
-    ],
+    [("# Old.\n", "# New.\n"), ("# Old.\n", ""), ("", "# New.\n")],
 )
 def test_derive_carries_comment_only_edits(before: str, after: str):
     base = _doc(f"[t]\nk = 0\n{before}a = 1\nb = 2\n")
@@ -983,17 +951,12 @@ def test_fold_reproduces_an_edited_render(tmp_path: Path, edit: tuple[str, str])
     delta.write_text(source.fold(public))
     again = PyprojectSource.load(delta, source_ref=tmp_path).render()
     assert _plain(again) == _plain(public)
-    assert _plain(delta.read_text())["pyproject"] == {
-        "base": "pyproject.toml",
-    }
+    assert _plain(delta.read_text())["pyproject"] == {"base": "pyproject.toml"}
 
 
 @pytest.mark.parametrize(
     ("base", "public"),
-    [
-        ('[t]\n"a.b" = 1\n', '[t]\n"a.b" = 2\n'),
-        ("[t]\na = 1\n", "[t]\na = 1\nb = 2\n"),
-    ],
+    [('[t]\n"a.b" = 1\n', '[t]\n"a.b" = 2\n'), ("[t]\na = 1\n", "[t]\na = 1\nb = 2\n")],
 )
 def test_fold_reproduces_the_public_file_byte_for_byte(
     tmp_path: Path,
@@ -1104,10 +1067,7 @@ def test_fold_rejects_a_public_comment_or_layout_edit(
             'd = [\n    # A.\n    "a",\n    # End.\n]\n',
             'd = [\n    # A.\n    "a",\n    # End.\n    "z",\n]\n',
         ),
-        (
-            'd = [\n    "a",  # Why.\n    # End.\n]\n',
-            "d = [\n    # End.\n]\n",
-        ),
+        ('d = [\n    "a",  # Why.\n    # End.\n]\n', "d = [\n    # End.\n]\n"),
         # An emptied table keeps its header and the lines above it.
         (
             "[t]\na = 1\n\n[u]\nb = 1\n\n[v]\nc = 1\n",
@@ -1377,9 +1337,7 @@ def test_fold_removes_the_last_override_without_losing_settings(tmp_path: Path):
     assert PyprojectSource.load(delta, source_ref=tmp_path).render() == "a = 1\n"
 
 
-def test_fold_spells_an_entry_appended_to_a_base_list_as_an_addition(
-    tmp_path: Path,
-):
+def test_fold_spells_an_entry_appended_to_a_base_list_as_an_addition(tmp_path: Path):
     (tmp_path / "pyproject.toml").write_text('a = [\n    "x",\n]\nb = 1\n')
     delta = _delta(tmp_path, body="b = 2\n")
     source = PyprojectSource.load(delta, source_ref=tmp_path)
@@ -1405,9 +1363,7 @@ def test_render_rejects_a_list_operation_on_a_non_list(base: str, delta: str):
         render(_doc(base), _doc(delta))
 
 
-def test_source_load_reports_a_rename_that_breaks_toml_as_a_delta_error(
-    tmp_path: Path,
-):
+def test_source_load_reports_a_rename_that_breaks_toml_as_a_delta_error(tmp_path: Path):
     (tmp_path / "pyproject.toml").write_text('a = "x"\n')
     delta = _delta(tmp_path, body="")
     delta.write_text(delta.read_text() + '\n[pyproject.rename]\n"x" = "\\""\n')

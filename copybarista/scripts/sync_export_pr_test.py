@@ -148,9 +148,7 @@ def test_main_accepts_generic_project_validation_args(
     assert captured[0].release_check_script == Path("scripts/check_release_tree.py")
 
 
-def test_main_accepts_dry_run(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_main_accepts_dry_run(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: list[ExportRequest] = []
 
     def fake_run_export_sync(request: ExportRequest) -> None:
@@ -159,13 +157,7 @@ def test_main_accepts_dry_run(
     monkeypatch.setattr(sync_export_pr, "run_export_sync", fake_run_export_sync)
 
     sync_export_pr.run(
-        [
-            "--project-path",
-            "packages/example",
-            "--source-branch",
-            "main",
-            "--dry-run",
-        ],
+        ["--project-path", "packages/example", "--source-branch", "main", "--dry-run"],
     )
 
     assert captured[0].dry_run
@@ -221,9 +213,7 @@ def test_main_explicit_flag_overrides_sync_setting(
     monkeypatch.setattr(sync_export_pr, "run_export_sync", fake_run_export_sync)
     monkeypatch.setattr(sync_export_pr, "_git_toplevel", fake_git_toplevel)
 
-    sync_export_pr.run(
-        [str(project_dir), "--dry-run", "--sync-label", "Alt"],
-    )
+    sync_export_pr.run([str(project_dir), "--dry-run", "--sync-label", "Alt"])
 
     assert captured[0].sync_label == "Alt"
 
@@ -256,9 +246,7 @@ default_body = "Updates the generated Sagent public repository export."
     return project_dir, source_dir
 
 
-def test_main_accepts_auto_merge_value_arg(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_main_accepts_auto_merge_value_arg(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: list[ExportRequest] = []
 
     def fake_run_export_sync(request: ExportRequest) -> None:
@@ -302,9 +290,7 @@ def test_main_accepts_auto_merge_as_boolean_flag(
     assert captured[0].auto_merge
 
 
-def test_main_passes_github_source_message(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_main_passes_github_source_message(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: list[ExportRequest] = []
     monkeypatch.setenv(
         "GITHUB_EVENT_HEAD_COMMIT_MESSAGE",
@@ -330,9 +316,7 @@ def test_main_passes_github_source_message(
     assert captured[0].pr_body == "Commit body."
 
 
-def test_main_rejects_manual_branch_fallback(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_main_rejects_manual_branch_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_run_export_sync(request: ExportRequest) -> None:
         raise AssertionError(request)
 
@@ -346,9 +330,7 @@ def test_main_rejects_manual_branch_fallback(
     assert error.value.code == 2
 
 
-def test_main_accepts_skip_source_validation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_main_accepts_skip_source_validation(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: list[ExportRequest] = []
 
     def fake_run_export_sync(request: ExportRequest) -> None:
@@ -427,10 +409,7 @@ def test_source_pr_metadata_uses_nul_terminated_git_log(
 ) -> None:
     calls: list[list[str]] = []
 
-    def fake_run(
-        argv: list[str],
-        **_: object,
-    ) -> subprocess.CompletedProcess[str]:
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         calls.append(argv)
         return subprocess.CompletedProcess(
             argv,
@@ -484,9 +463,7 @@ def test_parse_pr_metadata_rejects_legacy_author_field():
         )
 
 
-def test_parse_pr_metadata_skips_unknown_field(
-    capsys: pytest.CaptureFixture[str],
-):
+def test_parse_pr_metadata_skips_unknown_field(capsys: pytest.CaptureFixture[str]):
     patches = _parse_pr_metadata_log(
         _metadata_log(
             "Copybarista-PR-Description: typo'd field\n"
@@ -929,10 +906,7 @@ def test_base_pr_state_recovers_existing_entry_authors(
     )
     request = _export_request(tmp_path)
 
-    def fake_run(
-        argv: list[str],
-        **_: object,
-    ) -> subprocess.CompletedProcess[str]:
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         if argv[:2] == ["git", "rev-list"]:
             return subprocess.CompletedProcess(argv, 0, stdout=f"{previous_sha}\n")
         if argv[:4] == ["git", "show", "-s", "--format=%aN%x00%aE"]:
@@ -981,10 +955,7 @@ def test_base_pr_state_drops_stale_raw_entry_markers(
     )
     request = _export_request(tmp_path)
 
-    def fake_run(
-        argv: list[str],
-        **_: object,
-    ) -> subprocess.CompletedProcess[str]:
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         if argv[:3] == ["git", "merge-base", "--is-ancestor"]:
             return subprocess.CompletedProcess(argv, 1, stdout="")
         raise AssertionError(argv)
@@ -1030,10 +1001,7 @@ def test_base_pr_state_drops_stale_entry_markers(
     )
     request = _export_request(tmp_path)
 
-    def fake_run(
-        argv: list[str],
-        **_: object,
-    ) -> subprocess.CompletedProcess[str]:
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         if argv[:2] == ["git", "rev-list"]:
             return subprocess.CompletedProcess(
                 argv,
@@ -1198,11 +1166,7 @@ def test_resolve_pr_replay_plan_logs_replay_summary(
         del branch, repo, cwd
         return None
 
-    def fake_branch_markers(
-        *,
-        branch: str,
-        cwd: Path,
-    ) -> sync_export_pr.BranchMarkers:
+    def fake_branch_markers(*, branch: str, cwd: Path) -> sync_export_pr.BranchMarkers:
         del branch, cwd
         return sync_export_pr.BranchMarkers(
             source_digest="",
@@ -1242,31 +1206,11 @@ def test_resolve_pr_replay_plan_logs_replay_summary(
             ),
         )
 
-    monkeypatch.setattr(
-        sync_export_pr,
-        "_current_source_rev",
-        fake_current_source_rev,
-    )
-    monkeypatch.setattr(
-        sync_export_pr,
-        "_current_pr",
-        fake_current_pr,
-    )
-    monkeypatch.setattr(
-        sync_export_pr,
-        "_branch_markers",
-        fake_branch_markers,
-    )
-    monkeypatch.setattr(
-        sync_export_pr,
-        "_replay_base",
-        fake_replay_base,
-    )
-    monkeypatch.setattr(
-        sync_export_pr,
-        "_source_pr_metadata",
-        fake_source_pr_metadata,
-    )
+    monkeypatch.setattr(sync_export_pr, "_current_source_rev", fake_current_source_rev)
+    monkeypatch.setattr(sync_export_pr, "_current_pr", fake_current_pr)
+    monkeypatch.setattr(sync_export_pr, "_branch_markers", fake_branch_markers)
+    monkeypatch.setattr(sync_export_pr, "_replay_base", fake_replay_base)
+    monkeypatch.setattr(sync_export_pr, "_source_pr_metadata", fake_source_pr_metadata)
 
     plan = sync_export_pr._resolve_pr_replay_plan(request=request, pr_template="")
 
@@ -1404,10 +1348,7 @@ def test_render_pr_body_round_trips_multiline_append_entries():
             authors=(),
             body_intro="Public summary.",
             body_entries=(
-                PrBodyEntry(
-                    commit_sha=source_rev,
-                    text="First line.\nSecond line.",
-                ),
+                PrBodyEntry(commit_sha=source_rev, text="First line.\nSecond line."),
             ),
             applied_source_rev=source_rev,
             applied_source_digest=_source_rev_digest(source_rev),
@@ -1546,10 +1487,7 @@ def test_branch_markers_fetches_force_updated_remote_branch(
 ) -> None:
     calls: list[list[str]] = []
 
-    def fake_run(
-        argv: list[str],
-        **_: object,
-    ) -> subprocess.CompletedProcess[str]:
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         calls.append(argv)
         if argv[:2] == ["git", "fetch"]:
             return subprocess.CompletedProcess(argv, 0, stdout="")
@@ -1936,11 +1874,7 @@ def test_no_diff_updates_existing_pr_when_replay_text_changed(
         calls.append("edit")
 
     monkeypatch.setattr(sync_export_pr, "_git_has_changes", no_changes)
-    monkeypatch.setattr(
-        sync_export_pr,
-        "_edit_export_pr",
-        record_edit,
-    )
+    monkeypatch.setattr(sync_export_pr, "_edit_export_pr", record_edit)
 
     pr_open = _open_or_update_export_pr(
         request=request,
@@ -1981,11 +1915,7 @@ def test_no_diff_exits_when_no_pr_and_no_tree_change(
         calls.append("edit")
 
     monkeypatch.setattr(sync_export_pr, "_git_has_changes", no_changes)
-    monkeypatch.setattr(
-        sync_export_pr,
-        "_edit_export_pr",
-        record_edit,
-    )
+    monkeypatch.setattr(sync_export_pr, "_edit_export_pr", record_edit)
 
     pr_open = _open_or_update_export_pr(
         request=request,
@@ -2599,10 +2529,7 @@ def test_export_branch_name_rejects_malformed_explicit_branch():
 
 @pytest.mark.parametrize(
     "branch",
-    [
-        "copybarista/export/foo.lock/bar",
-        "copybarista/export/.hidden",
-    ],
+    ["copybarista/export/foo.lock/bar", "copybarista/export/.hidden"],
 )
 def test_export_branch_name_rejects_git_invalid_components(branch: str):
     with pytest.raises(SystemExit) as error:
@@ -2651,10 +2578,7 @@ def test_export_public_tree_uses_current_copybarista_env(
 ) -> None:
     calls: list[list[str]] = []
 
-    def fake_run(
-        argv: list[str],
-        **_: object,
-    ) -> subprocess.CompletedProcess[str]:
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         calls.append(argv)
         return subprocess.CompletedProcess(argv, 0)
 
@@ -2667,11 +2591,7 @@ def test_export_public_tree_uses_current_copybarista_env(
         manifest=tmp_path / "manifest.json",
     )
 
-    assert calls[0][:3] == [
-        sys.executable,
-        "-m",
-        "copybarista",
-    ]
+    assert calls[0][:3] == [sys.executable, "-m", "copybarista"]
     assert "--project" not in calls[0]
 
 
@@ -2705,9 +2625,7 @@ def test_current_pr_reads_the_open_generated_pr(
     assert [argv[:3] for argv in gh.ran] == [["gh", "pr", "list"], ["gh", "pr", "view"]]
 
 
-def test_current_pr_is_none_without_an_open_pr(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_current_pr_is_none_without_an_open_pr(monkeypatch: pytest.MonkeyPatch) -> None:
     gh = _OpenPrGh(view="", listed="[]")
     monkeypatch.setattr(sync_export_pr, "_run", gh.run)
 
@@ -2724,10 +2642,7 @@ def test_current_pr_is_none_without_an_open_pr(
 
 @pytest.mark.parametrize(
     ("view", "message"),
-    [
-        ("[]", "is not a mapping"),
-        ('{"number": "7"}', "is not an integer"),
-    ],
+    [("[]", "is not a mapping"), ('{"number": "7"}', "is not an integer")],
 )
 def test_current_pr_rejects_a_malformed_pr_state(
     monkeypatch: pytest.MonkeyPatch,
@@ -2857,10 +2772,7 @@ def test_replace_tree_preserves_git_and_removes_stale_files(tmp_path: Path):
     source = tmp_path / "source"
     destination = tmp_path / "destination"
     (source / ".github/workflows").mkdir(parents=True)
-    (source / ".github/workflows/ci.yml").write_text(
-        "name: CI\n",
-        encoding="utf-8",
-    )
+    (source / ".github/workflows/ci.yml").write_text("name: CI\n", encoding="utf-8")
     (source / "pkg").mkdir(parents=True)
     (source / "pkg/module.py").write_text("new\n", encoding="utf-8")
     (destination / ".git").mkdir(parents=True)
@@ -2938,11 +2850,7 @@ def test_run_export_sync_renders_body_with_exported_pr_template(
         "_resolve_pr_replay_plan",
         fake_resolve_pr_replay_plan,
     )
-    monkeypatch.setattr(
-        sync_export_pr,
-        "_export_public_tree",
-        fake_export_public_tree,
-    )
+    monkeypatch.setattr(sync_export_pr, "_export_public_tree", fake_export_public_tree)
     monkeypatch.setattr(
         sync_export_pr,
         "_open_or_update_export_pr",
@@ -3103,11 +3011,7 @@ def test_run_export_sync_merges_then_waits_on_public_ci_only_with_a_pr(
         "_resolve_pr_replay_plan",
         fake_resolve_pr_replay_plan,
     )
-    monkeypatch.setattr(
-        sync_export_pr,
-        "_export_public_tree",
-        fake_export_public_tree,
-    )
+    monkeypatch.setattr(sync_export_pr, "_export_public_tree", fake_export_public_tree)
     monkeypatch.setattr(
         sync_export_pr,
         "_open_or_update_export_pr",
@@ -3174,10 +3078,7 @@ def test_enable_auto_merge_falls_back_to_direct_merge_without_protection(
     request = _export_request(tmp_path)
     calls: list[list[str]] = []
 
-    def fake_run(
-        argv: list[str],
-        **_: object,
-    ) -> subprocess.CompletedProcess[str]:
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         calls.append(argv)
         if "--auto" in argv:
             return subprocess.CompletedProcess(
@@ -3208,10 +3109,7 @@ def test_enable_auto_merge_reraises_unrelated_failure(
     """A non-protection merge failure must still abort the export."""
     request = _export_request(tmp_path)
 
-    def fake_run(
-        argv: list[str],
-        **_: object,
-    ) -> subprocess.CompletedProcess[str]:
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(
             argv,
             1,
@@ -3276,11 +3174,7 @@ def test_run_export_sync_keeps_validation_mutations_out_of_public_checkout(
         "_resolve_pr_replay_plan",
         fake_resolve_pr_replay_plan,
     )
-    monkeypatch.setattr(
-        sync_export_pr,
-        "_export_public_tree",
-        fake_export_public_tree,
-    )
+    monkeypatch.setattr(sync_export_pr, "_export_public_tree", fake_export_public_tree)
     monkeypatch.setattr(
         sync_export_pr,
         "_open_or_update_export_pr",
@@ -3405,11 +3299,7 @@ def test_run_export_sync_dry_run_uses_temp_public_checkout(
         "_resolve_pr_replay_plan",
         fake_resolve_pr_replay_plan,
     )
-    monkeypatch.setattr(
-        sync_export_pr,
-        "_export_public_tree",
-        fake_export_public_tree,
-    )
+    monkeypatch.setattr(sync_export_pr, "_export_public_tree", fake_export_public_tree)
     monkeypatch.setattr(
         sync_export_pr,
         "_open_or_update_export_pr",
@@ -3709,10 +3599,7 @@ def _run_lists(
     )
     calls: list[list[str]] = []
 
-    def fake_run(
-        argv: list[str],
-        **kwargs: object,
-    ) -> subprocess.CompletedProcess[str]:
+    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         assert kwargs["cwd"] == Path("/public")
         calls.append(argv)
         return next(replies)
@@ -3829,9 +3716,7 @@ def test_public_ci_fails_on_any_other_listing_error(
     assert len(calls) == 1
 
 
-def test_public_ci_is_read_with_the_sync_token(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_public_ci_is_read_with_the_sync_token(monkeypatch: pytest.MonkeyPatch) -> None:
     """The token that merged into the repository reads its runs.
 
     The source workflow's token sees only public repositories. One that is not
@@ -4233,11 +4118,7 @@ def test_run_export_sync_refreshes_public_lockfile_before_validation(
         "_resolve_pr_replay_plan",
         fake_resolve_pr_replay_plan,
     )
-    monkeypatch.setattr(
-        sync_export_pr,
-        "_export_public_tree",
-        fake_export_public_tree,
-    )
+    monkeypatch.setattr(sync_export_pr, "_export_public_tree", fake_export_public_tree)
     monkeypatch.setattr(
         sync_export_pr,
         "_refresh_public_lockfile",
@@ -4699,10 +4580,7 @@ def test_foreign_commits_since_separates_bot_from_human(
     assert [line.split(" ", 1)[1] for line in foreign] == ["human release"]
 
 
-def test_import_then_export_completes_the_loop(
-    git: FakeGit,
-    tmp_path: Path,
-) -> None:
+def test_import_then_export_completes_the_loop(git: FakeGit, tmp_path: Path) -> None:
     """A landed import must unblock the export of the commit it imported.
 
     This is the seam every component test missed. The import wrote a marker,
@@ -4718,10 +4596,7 @@ def test_import_then_export_completes_the_loop(
     _, public_head = _commits(
         git,
         public,
-        [
-            ("generated export", "bot@example.com"),
-            ("human change", "dev@example.com"),
-        ],
+        [("generated export", "bot@example.com"), ("human change", "dev@example.com")],
     )
 
     # Before the import lands, the human commit is unabsorbed: the guard must
@@ -5414,10 +5289,7 @@ def test_project_discovery_renders_every_setting_as_a_flag(
     """A local run reads the sync config exactly as the CI export renders it."""
     project = tmp_path / "pkg"
 
-    def toplevel(
-        argv: list[str],
-        **kwargs: object,
-    ) -> subprocess.CompletedProcess[str]:
+    def toplevel(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         assert argv == ["git", "rev-parse", "--show-toplevel"]
         assert kwargs["cwd"] == project
         return subprocess.CompletedProcess(argv, 0, f"{tmp_path}\n", "")
@@ -6927,9 +6799,7 @@ def test_ancestry_is_asked_of_git_in_the_source_checkout(
         ancestor="old",
         rev="new",
     ) is (code == 0)
-    assert answers.calls == [
-        _RunCall(argv=argv, cwd=_SRC, check=False, capture=True),
-    ]
+    assert answers.calls == [_RunCall(argv=argv, cwd=_SRC, check=False, capture=True)]
 
 
 @pytest.mark.parametrize(
@@ -6947,9 +6817,7 @@ def test_the_source_parent_is_asked_of_git_in_the_source_checkout(
     answers = _probe(monkeypatch, argv=argv, code=code, out=out)
 
     assert sync_export_pr._source_parent(source_dir=_SRC, rev="head") == expected
-    assert answers.calls == [
-        _RunCall(argv=argv, cwd=_SRC, check=False, capture=True),
-    ]
+    assert answers.calls == [_RunCall(argv=argv, cwd=_SRC, check=False, capture=True)]
 
 
 @pytest.mark.parametrize(
@@ -6986,9 +6854,7 @@ def test_a_revision_resolves_when_it_is_an_ancestor_of_head(
     assert sync_export_pr._maybe_resolve_source_rev(source_dir=_SRC, rev="abc") == (
         expected
     )
-    assert answers.calls == [
-        _RunCall(argv=argv, cwd=_SRC, check=False, capture=True),
-    ]
+    assert answers.calls == [_RunCall(argv=argv, cwd=_SRC, check=False, capture=True)]
 
 
 def test_each_kind_of_source_marker_is_resolved_in_the_source_checkout(
@@ -7108,10 +6974,7 @@ def test_gh_output_is_replayed_unless_the_caller_captures_it(
     assert (replayed, capsys.readouterr().out) == ("out\n", "")
     assert (
         answers.calls
-        == [
-            _RunCall(argv=argv, cwd=_PUBLIC, check=False, capture=True),
-        ]
-        * 2
+        == [_RunCall(argv=argv, cwd=_PUBLIC, check=False, capture=True)] * 2
     )
 
 
@@ -7705,9 +7568,7 @@ def test_missing_source_history_is_named_with_its_checkout(
         "Missing base 1111111 before 2222222 in /src. Use fetch-depth: 0 "
         "or fetch the replay range before running Copybarista."
     )
-    assert answers.calls == [
-        _RunCall(argv=argv, cwd=_SRC, check=False, capture=True),
-    ]
+    assert answers.calls == [_RunCall(argv=argv, cwd=_SRC, check=False, capture=True)]
 
 
 @pytest.mark.parametrize(
@@ -8066,10 +7927,7 @@ def test_the_import_guards_need_both_a_prefix_and_a_repo(
 
 @pytest.mark.parametrize(
     ("replay_base", "scope", "base_label"),
-    [
-        ("1111111111111111", "sagent", "1111111"),
-        ("", "", "<root>"),
-    ],
+    [("1111111111111111", "sagent", "1111111"), ("", "", "<root>")],
     ids=["based", "root"],
 )
 def test_the_replay_plan_hands_each_step_its_own_inputs(
@@ -8149,10 +8007,7 @@ def test_the_replay_plan_hands_each_step_its_own_inputs(
             "current_pr": current_pr,
             "branch_markers": markers,
         },
-        "_load_pr_text_transforms": {
-            "source_dir": _SRC,
-            "project_path": Path("pkg"),
-        },
+        "_load_pr_text_transforms": {"source_dir": _SRC, "project_path": Path("pkg")},
         "_source_pr_metadata": {
             "source_dir": _SRC,
             "replay_base": replay_base,

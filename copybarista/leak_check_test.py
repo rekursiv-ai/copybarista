@@ -49,10 +49,7 @@ def test_check_leaks_reports_forbidden_paths_and_text(tmp_path: Path):
         root=tmp_path,
         policy=LeakCheck(
             forbidden_path=(
-                ForbiddenPathRule(
-                    id="private-paths",
-                    paths=("private/**",),
-                ),
+                ForbiddenPathRule(id="private-paths", paths=("private/**",)),
             ),
             forbidden_text=(
                 ForbiddenTextRule(
@@ -267,12 +264,7 @@ def test_text_leak_check_skips_symlink_contents(tmp_path: Path):
         check_leaks(
             root=tmp_path,
             policy=LeakCheck(
-                forbidden_text=(
-                    ForbiddenTextRule(
-                        id="private",
-                        pattern="private",
-                    ),
-                ),
+                forbidden_text=(ForbiddenTextRule(id="private", pattern="private"),),
             ),
             files=FileSelection(include=("**",), exclude=()),
         )
@@ -287,12 +279,7 @@ def test_entry_segments_sort_path_components() -> None:
 def test_list_tree_sorts_by_path_segments(tmp_path: Path) -> None:
     _write(tmp_path, "a-b/c.txt", "a/b.txt")
 
-    assert _list_tree(tmp_path).paths == (
-        "a",
-        "a/b.txt",
-        "a-b",
-        "a-b/c.txt",
-    )
+    assert _list_tree(tmp_path).paths == ("a", "a/b.txt", "a-b", "a-b/c.txt")
 
 
 def test_list_tree_does_not_follow_symlink_directories(tmp_path: Path) -> None:
@@ -369,15 +356,9 @@ def test_forbidden_path_honours_zero_or_more_globstar(tmp_path: Path) -> None:
 def test_located_handles_colons_in_paths_and_matching_text() -> None:
     names = {"a:12:b.md": "a:12:b.md"}
 
-    assert _located("a:12:b.md:2: secret:payload", names=names) == (
-        "a:12:b.md",
-        2,
-    )
+    assert _located("a:12:b.md:2: secret:payload", names=names) == ("a:12:b.md", 2)
     assert _located("a::3: secret", names={"a:": "a:"}) == ("a:", 3)
-    assert _located(
-        "a:2:3: secret",
-        names={"a": "a", "a:2:3": "a:2:3"},
-    ) == ("a", 2)
+    assert _located("a:2:3: secret", names={"a": "a", "a:2:3": "a:2:3"}) == ("a", 2)
 
 
 def test_forbidden_text_requests_content_rows(
@@ -392,19 +373,14 @@ def test_forbidden_text_requests_content_rows(
         return []
 
     monkeypatch.setattr(leak_check, "grep", fake_grep)
-    _text_violations(
-        tmp_path,
-        ForbiddenTextRule(id="s", pattern="secret"),
-    )
+    _text_violations(tmp_path, ForbiddenTextRule(id="s", pattern="secret"))
 
     assert captured[0].output_mode == "content"
 
 
 def test_check_leaks_missing_root_reports_exact_error(tmp_path: Path) -> None:
     missing = tmp_path / "missing"
-    policy = LeakCheck(
-        forbidden_path=(ForbiddenPathRule(id="secret", paths=("**",)),),
-    )
+    policy = LeakCheck(forbidden_path=(ForbiddenPathRule(id="secret", paths=("**",)),))
 
     with pytest.raises(
         LeakCheckError,
@@ -435,10 +411,7 @@ def test_enforce_leak_check_forwards_transforms(tmp_path: Path) -> None:
         },
     )
 
-    with pytest.raises(
-        LeakCheckError,
-        match=re.escape("excluded-path: pkg/secret.py"),
-    ):
+    with pytest.raises(LeakCheckError, match=re.escape("excluded-path: pkg/secret.py")):
         enforce_leak_check(root=tmp_path, config=config)
 
 
@@ -448,9 +421,7 @@ def test_enforce_leak_check_forwards_globstar(tmp_path: Path) -> None:
         {
             "workflow": {"name": "demo", "mode": "squash", "source_root": "src"},
             "files": {"include": ["**"]},
-            "leak_check": {
-                "forbidden_path": [{"id": "text", "paths": ["**/*.txt"]}],
-            },
+            "leak_check": {"forbidden_path": [{"id": "text", "paths": ["**/*.txt"]}]},
         },
     )
 
@@ -468,9 +439,7 @@ def test_enforce_leak_check_forwards_zero_or_more_globstar(tmp_path: Path) -> No
                 "globstar": "zero_or_more",
             },
             "files": {"include": ["**"]},
-            "leak_check": {
-                "forbidden_path": [{"id": "text", "paths": ["**/*.txt"]}],
-            },
+            "leak_check": {"forbidden_path": [{"id": "text", "paths": ["**/*.txt"]}]},
         },
     )
 
@@ -485,9 +454,7 @@ def test_enforce_leak_check_joins_multiple_violation_lines(tmp_path: Path) -> No
         {
             "workflow": {"name": "demo", "mode": "squash", "source_root": "src"},
             "files": {"include": ["**"]},
-            "leak_check": {
-                "forbidden_path": [{"id": "text", "paths": ["*.txt"]}],
-            },
+            "leak_check": {"forbidden_path": [{"id": "text", "paths": ["*.txt"]}]},
         },
     )
 
@@ -576,10 +543,7 @@ def test_a_rule_ripgrep_cannot_run_fails_the_check_by_name(tmp_path: Path):
     # Python ``re`` (the config validator) accepts ``\Z``; ripgrep refuses it.
     rule = ForbiddenTextRule(id="bad", pattern=r"x\Z", paths=("*.md",))
 
-    with pytest.raises(
-        LeakCheckError,
-        match=r"^Leak check rule 'bad' could not run: ",
-    ):
+    with pytest.raises(LeakCheckError, match=r"^Leak check rule 'bad' could not run: "):
         _text_violations(tmp_path, rule)
 
 

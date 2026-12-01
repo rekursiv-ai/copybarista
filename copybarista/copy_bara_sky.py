@@ -193,10 +193,7 @@ class TranslatedWorkflow:
 
 def _transform_to_raw(transform: Transform) -> dict[str, object]:
     """Serialize a typed transform into the raw config parser shape."""
-    raw: dict[str, object] = {
-        "type": transform.type,
-        "path": transform.path,
-    }
+    raw: dict[str, object] = {"type": transform.type, "path": transform.path}
     if transform.id:
         raw["id"] = transform.id
     if not transform.required:
@@ -400,15 +397,11 @@ class _CopyBaraSkyParser:
             kwargs.get("transformations", []),
             "core.workflow.transformations",
         )
-        (
-            source_root_move,
-            transforms,
-            back_moves,
-            subtree_copies,
-            sweep_excludes,
-        ) = self._parse_transformations(
-            transformations,
-            origin_roots=_origin_move_roots(origin_files.include),
+        (source_root_move, transforms, back_moves, subtree_copies, sweep_excludes) = (
+            self._parse_transformations(
+                transformations,
+                origin_roots=_origin_move_roots(origin_files.include),
+            )
         )
         if "authoring" not in kwargs:
             raise ConfigError("core.workflow.authoring is required")
@@ -806,12 +799,7 @@ class _CopyBaraSkyParser:
         if not call.args and "default" not in kwargs:
             raise ConfigError("authoring.pass_thru requires an author string")
         value = self._eval(call.args[0], env) if call.args else kwargs["default"]
-        return _author_from_string(
-            _require_string(
-                value,
-                "authoring.pass_thru author",
-            ),
-        )
+        return _author_from_string(_require_string(value, "authoring.pass_thru author"))
 
     def _transform_group_from_call(
         self,
@@ -976,13 +964,7 @@ class _CopyBaraSkyParser:
                     marker = replace(marker, start=start, end=end)
                 return replace(marker, path=paths.include[0])
             return [
-                Transform(
-                    id="",
-                    type="replace",
-                    path=path,
-                    before=before,
-                    after=after,
-                )
+                Transform(id="", type="replace", path=path, before=before, after=after)
                 for path in paths.include
             ]
         if "\n" in before:
@@ -1000,13 +982,7 @@ class _CopyBaraSkyParser:
         if _marker_transform(before=before, after=after) is not None:
             raise ConfigError("core.replace on a marker requires multiline = True")
         return [
-            Transform(
-                id="",
-                type="replace",
-                path=path,
-                before=before,
-                after=after,
-            )
+            Transform(id="", type="replace", path=path, before=before, after=after)
             for path in paths.include
         ]
 

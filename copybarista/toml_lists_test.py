@@ -149,10 +149,7 @@ def test_parse_rejects_a_value_that_is_not_a_list():
 
 @pytest.mark.parametrize(
     ("text", "message"),
-    [
-        ('a = ["""x"""]\n', "an entry spans lines"),
-        ("a = [1", "a list does not close"),
-    ],
+    [('a = ["""x"""]\n', "an entry spans lines"), ("a = [1", "a list does not close")],
 )
 def test_parse_rejects_a_one_line_list_it_cannot_split(text: str, message: str):
     with pytest.raises(ListError, match=message):
@@ -207,21 +204,9 @@ def test_nested_values_remain_whole_during_removal(entry: str):
     [
         ("a = [\n]\n", '["x"]', 'a = [\n    "x",\n]\n'),
         ("a = [\n\n]\n", '["x"]', 'a = [\n\n    "x",\n]\n'),
-        (
-            "a = [\n  # Keep.\n]\n",
-            '["x"]',
-            'a = [\n  # Keep.\n  "x",\n]\n',
-        ),
-        (
-            'a = [\n\t"x"\n]\n',
-            '[\n "y"\n]',
-            'a = [\n\t"x",\n\t"y",\n]\n',
-        ),
-        (
-            'a = [\n  "x"  , # Keep.\n]\n',
-            '["y"]',
-            'a = [\n  "x", # Keep.\n  "y",\n]\n',
-        ),
+        ("a = [\n  # Keep.\n]\n", '["x"]', 'a = [\n  # Keep.\n  "x",\n]\n'),
+        ('a = [\n\t"x"\n]\n', '[\n "y"\n]', 'a = [\n\t"x",\n\t"y",\n]\n'),
+        ('a = [\n  "x"  , # Keep.\n]\n', '["y"]', 'a = [\n  "x", # Keep.\n  "y",\n]\n'),
     ],
 )
 def test_appended_handles_empty_lists_and_nondefault_indentation(
@@ -239,11 +224,7 @@ def test_appended_handles_empty_lists_and_nondefault_indentation(
     [
         ('a = [ "x" ]\n', ['"x"'], "a = []\n"),
         ('a = [\n  "x",\n]\n', ['"x"'], "a = [\n]\n"),
-        (
-            'a = [\n  "x",\n\n  # Only y.\n  "y",\n]\n',
-            ['"y"'],
-            'a = [\n  "x",\n\n]\n',
-        ),
+        ('a = [\n  "x",\n\n  # Only y.\n  "y",\n]\n', ['"y"'], 'a = [\n  "x",\n\n]\n'),
         ('a=["x", "x", "y"]\n', ['"x"'], 'a=["x", "y"]\n'),
     ],
 )

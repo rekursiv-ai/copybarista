@@ -159,13 +159,7 @@ def test_cli_reports_transform_errors_as_release_gate_failures(
     )
 
     code = main(
-        [
-            "export",
-            str(config),
-            str(source),
-            "--folder-dir",
-            str(tmp_path / "out"),
-        ],
+        ["export", str(config), str(source), "--folder-dir", str(tmp_path / "out")],
     )
 
     assert code == 2
@@ -444,10 +438,7 @@ _INIT_SYNC_REQUIRED = (
     ("argv", "expected"),
     [
         (["validate", "c"], {"config": "c", "workflow": "export"}),
-        (
-            ["translate", "c"],
-            {"config": "c", "workflow": "export", "output": ""},
-        ),
+        (["translate", "c"], {"config": "c", "workflow": "export", "output": ""}),
         (
             ["export", "c", "s"],
             {
@@ -463,10 +454,7 @@ _INIT_SYNC_REQUIRED = (
             ["publish-git", "c", "s"],
             {"config": "c", "source_ref": "s", "workflow": "export_git", "json": False},
         ),
-        (
-            ["check-leaks", "c", "r"],
-            {"config": "c", "root": "r", "workflow": "export"},
-        ),
+        (["check-leaks", "c", "r"], {"config": "c", "root": "r", "workflow": "export"}),
         (
             ["import-change", "c", *_IMPORT_CHANGE_REQUIRED],
             {
@@ -580,9 +568,7 @@ def test_cli_rejects_a_command_missing_a_required_flag(
     capsys: pytest.CaptureFixture[str],
 ):
     with pytest.raises(SystemExit) as exc:
-        _parser().parse_args(
-            [command, "x", *required[:index], *required[index + 2 :]],
-        )
+        _parser().parse_args([command, "x", *required[:index], *required[index + 2 :]])
 
     assert exc.value.code == 2
     assert required[index] in capsys.readouterr().err
@@ -607,9 +593,7 @@ def test_cli_help_names_the_program_and_each_command():
         assert line in text
 
 
-def test_cli_uses_publish_git_command_name(
-    capsys: pytest.CaptureFixture[str],
-):
+def test_cli_uses_publish_git_command_name(capsys: pytest.CaptureFixture[str]):
     with pytest.raises(SystemExit) as exc:
         main(["export-git", "--help"])
 

@@ -7,12 +7,7 @@ import re
 import pytest
 
 from copybarista.errors import GlobError
-from copybarista.globs import (
-    GlobSet,
-    Globstar,
-    _escape_char_class,
-    validate_pattern,
-)
+from copybarista.globs import GlobSet, Globstar, _escape_char_class, validate_pattern
 
 
 def test_include_globstar_matches_any_depth():
@@ -309,10 +304,7 @@ def test_character_classes_reject_reversed_ranges(pattern: str) -> None:
 
 @pytest.mark.parametrize("globstar", ["one_or_more", "zero_or_more"])
 def test_brace_choices_inherit_globstar_policy(globstar: Globstar) -> None:
-    globs = GlobSet(
-        include=("{**/a,plain}",),
-        globstar=globstar,
-    )
+    globs = GlobSet(include=("{**/a,plain}",), globstar=globstar)
 
     assert globs.matches("x/a")
     assert globs.matches("a") == (globstar == "zero_or_more")

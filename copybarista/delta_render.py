@@ -216,10 +216,7 @@ class _Work:
 
     def table(self, path: KeyPath) -> _Table | None:
         """Return the table headed ``[path]``, or the root for ``()``."""
-        return next(
-            (t for t in self.tables if t.path == path and not t.array),
-            None,
-        )
+        return next((t for t in self.tables if t.path == path and not t.array), None)
 
     def entry(self, path: KeyPath) -> tuple[_Table, int] | None:
         """Return the table holding the key at ``path`` and its index there.

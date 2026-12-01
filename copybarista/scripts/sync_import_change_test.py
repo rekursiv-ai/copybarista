@@ -614,12 +614,7 @@ def test_cli_publishes_the_requested_import_with_its_provenance(
         ["git", "rev-parse", "HEAD"],
         ["git", "config", "user.name", "Widget Sync"],
         ["git", "config", "user.email", "widget@example.com"],
-        [
-            "git",
-            "fetch",
-            "origin",
-            f"refs/heads/{branch}:refs/remotes/origin/{branch}",
-        ],
+        ["git", "fetch", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}"],
         ["git", "switch", "-C", branch],
         ["git", "add", "--all"],
         commit,
@@ -1169,10 +1164,7 @@ def test_cli_refresh_preserves_public_trees_and_relocks_the_validation_checkout(
     sanitized: list[Path] = []
     seeded_locks: list[str] = []
 
-    def run(
-        argv: list[str],
-        **options: object,
-    ) -> subprocess.CompletedProcess[str]:
+    def run(argv: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         if "import-change" in argv:
             assert options["cwd"] == target
             for option, original, content in (
@@ -1273,9 +1265,7 @@ def test_cli_refresh_preserves_public_trees_and_relocks_the_validation_checkout(
     assert (
         calls.index(relock)
         < calls.index(["git", "add", "--all"])
-        < calls.index(
-            validation,
-        )
+        < calls.index(validation)
     )
     (validation_options,) = [
         options for command, options in processes.calls if command == validation
@@ -1389,9 +1379,7 @@ def test_run_import_sync_imports_then_validates(
         requirements: Path,
     ) -> None:
         del request  # Unused here; present to match the patched signature.
-        calls.append(
-            ["validate", str(project), str(runner_temp), str(requirements)],
-        )
+        calls.append(["validate", str(project), str(runner_temp), str(requirements)])
 
     monkeypatch.setattr(sync_import_change, "_run", fake_run)
     monkeypatch.setattr(
@@ -1399,16 +1387,8 @@ def test_run_import_sync_imports_then_validates(
         "_export_copybarista_requirements",
         fake_export_requirements,
     )
-    monkeypatch.setattr(
-        sync_import_change,
-        "_run_import_change",
-        fake_import_change,
-    )
-    monkeypatch.setattr(
-        sync_import_change,
-        "_validate_target",
-        fake_validate_target,
-    )
+    monkeypatch.setattr(sync_import_change, "_run_import_change", fake_import_change)
+    monkeypatch.setattr(sync_import_change, "_validate_target", fake_validate_target)
 
     sync_import_change.run_import_sync(
         ImportRequest(
@@ -1439,12 +1419,7 @@ def test_run_import_sync_imports_then_validates(
     # receive the same pinned requirements path.
     reqs = str(tmp_path / "copybarista-requirements.txt")
     assert calls[0] == ["import", str(target / "package"), str(target), reqs]
-    assert calls[1] == [
-        "validate",
-        str(target / "package"),
-        str(tmp_path),
-        reqs,
-    ]
+    assert calls[1] == ["validate", str(target / "package"), str(tmp_path), reqs]
 
 
 def test_push_import_records_ledger_despite_validation_failure(
@@ -1466,17 +1441,11 @@ def test_push_import_records_ledger_despite_validation_failure(
     def validation_failure(**_: object) -> None:
         raise SystemExit(1)
 
-    def fake_run(
-        argv: list[str],
-        **_: object,
-    ) -> subprocess.CompletedProcess[str]:
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         git_calls.append(argv)
         return subprocess.CompletedProcess(argv, 0, stdout="a" * 40 + "\n")
 
-    def fake_run_gh(
-        argv: list[str],
-        **_: object,
-    ) -> subprocess.CompletedProcess[str]:
+    def fake_run_gh(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         github_calls.append(argv)
         return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
@@ -2872,11 +2841,7 @@ def test_no_op_import_still_writes_the_ledger_commit(
     monkeypatch.setattr(sync_import_change, "_run", fake_run)
     monkeypatch.setattr(sync_import_change, "_run_gh", fake_run)
     monkeypatch.setattr(sync_import_change, "_gh_pr_exists", fake_gh_pr_exists)
-    monkeypatch.setattr(
-        sync_import_change,
-        "_git_has_changes",
-        fake_git_has_changes,
-    )
+    monkeypatch.setattr(sync_import_change, "_git_has_changes", fake_git_has_changes)
 
     runner_temp = tmp_path / "runner"
     runner_temp.mkdir()
@@ -3194,11 +3159,7 @@ def test_a_command_is_logged_and_run_without_the_callers_virtualenv(
 def test_a_failed_checked_command_exits_with_its_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        RecordingRun(returncode=3),
-    )
+    monkeypatch.setattr(subprocess, "run", RecordingRun(returncode=3))
 
     with pytest.raises(SystemExit) as exited:
         sync_import_change._run(["git", "push"])

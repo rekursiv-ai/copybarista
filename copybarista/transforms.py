@@ -27,10 +27,7 @@ from copybarista.config import Transform
 from copybarista.errors import CopybaristaError, ExportError, TransformError
 from copybarista.globs import GlobSet, Globstar
 from copybarista.lib.userdirs import cache_dir
-from copybarista.manifest import (
-    TransformFileReport,
-    TransformReport,
-)
+from copybarista.manifest import TransformFileReport, TransformReport
 from copybarista.template import ReplaceTemplate, replace_template
 
 
@@ -462,7 +459,18 @@ def _ruff_commands(path: str) -> list[list[str]]:
     ruff = [sys.executable, "-m", "ruff"]
     # Formatting exposes compact multiline brackets; COM812 then explodes them.
     return [
-        [*ruff, "format", "--no-cache", path],
+        # The first pass ignores the magic trailing comma, so the wrapping that
+        # ships depends only on tokens and width. A source name longer than the
+        # public one wraps a line on import, and its trailing comma would
+        # otherwise keep that line wrapped in every later export.
+        [
+            *ruff,
+            "format",
+            "--no-cache",
+            "--config",
+            "format.skip-magic-trailing-comma = true",
+            path,
+        ],
         [
             *ruff,
             "check",

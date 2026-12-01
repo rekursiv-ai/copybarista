@@ -158,12 +158,7 @@ def _check_balanced(*, pattern: str, left: str, right: str) -> None:
 
 # The returned regex intentionally has no anchors because callers use `fullmatch`, which
 # keeps the translation focused on path component rules.
-def _glob_to_regex(
-    pattern: str,
-    *,
-    globstar: Globstar,
-    min_brace_choices: int,
-) -> str:
+def _glob_to_regex(pattern: str, *, globstar: Globstar, min_brace_choices: int) -> str:
     """Translate the supported glob subset to a Python regex."""
     pattern = validate_pattern(pattern)
     globstar_slash = ".+/" if globstar == "one_or_more" else "(?:.+/)?"

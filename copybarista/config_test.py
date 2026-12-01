@@ -979,9 +979,7 @@ def test_rejects_malformed_module_replace(tmp_path: Path, body: str):
         load_config(config_path)
 
 
-def test_rejects_reversible_regex_groups_whose_reverse_cannot_compile(
-    tmp_path: Path,
-):
+def test_rejects_reversible_regex_groups_whose_reverse_cannot_compile(tmp_path: Path):
     """A reversible replace must compile in the direction import replays it.
 
     Import swaps ``before``/``after`` (``import_request._ReverseMatcher``), and
@@ -1302,11 +1300,7 @@ def test_workflow_to_toml_round_trips_every_optional_field():
             "files.write path must be non-empty",
             id="write-empty-path",
         ),
-        pytest.param(
-            'copy = "x"\n',
-            "copy must be a list",
-            id="copy-not-list",
-        ),
+        pytest.param('copy = "x"\n', "copy must be a list", id="copy-not-list"),
         pytest.param(
             'exclude = "**"\n',
             "exclude must be a list of strings",

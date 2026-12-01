@@ -319,9 +319,7 @@ def test_ensure_local_remote_initializes_empty_path(
     assert calls == [("init", "--bare", remote.as_posix())]
 
 
-def test_ensure_local_remote_rejects_missing_path(
-    tmp_path: Path,
-):
+def test_ensure_local_remote_rejects_missing_path(tmp_path: Path):
     with pytest.raises(ExportError, match="already exist"):
         _ensure_local_remote((tmp_path / "remote.git").as_posix())
 
@@ -541,11 +539,7 @@ def test_verify_user_info_configured_rejects_missing_identity(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setattr(
-        git,
-        "_git",
-        _empty_git_config,
-    )
+    monkeypatch.setattr(git, "_git", _empty_git_config)
 
     with pytest.raises(ExportError, match=r"user\.name"):
         _verify_user_info_configured(tmp_path, runtime=GitRuntime())

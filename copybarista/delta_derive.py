@@ -413,11 +413,7 @@ def _longest_increasing(values: list[int]) -> set[int]:
     best: list[list[int]] = []
     none: list[int] = []
     for index, value in enumerate(values):
-        chain = max(
-            (c for c in best if values[c[-1]] < value),
-            key=len,
-            default=none,
-        )
+        chain = max((c for c in best if values[c[-1]] < value), key=len, default=none)
         best.append([*chain, index])
     return set(max(best, key=len, default=none))
 

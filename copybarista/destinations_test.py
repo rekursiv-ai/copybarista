@@ -6,10 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from copybarista.destinations import (
-    _validate_destination,
-    write_folder_destination,
-)
+from copybarista.destinations import _validate_destination, write_folder_destination
 from copybarista.errors import ExportError
 from copybarista.workflow import StagedTree
 

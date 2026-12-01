@@ -202,10 +202,7 @@ def test_render_applies_each_operation_in_place(base: str, delta: str, expected:
 
 def test_render_unescapes_each_table_path_component() -> None:
     assert (
-        render(
-            '["!tool".lint]\nn = 1\n',
-            '["=!tool".lint]\nn = 2\n',
-        )
+        render('["!tool".lint]\nn = 1\n', '["=!tool".lint]\nn = 2\n')
         == '["!tool".lint]\nn = 2\n'
     )
 
