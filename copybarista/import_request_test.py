@@ -2831,6 +2831,84 @@ def test_import_reformats_with_whole_tree_ruff_format_path(tmp_path: Path):
 
 
 @pytest.mark.cli_python_subprocess
+def test_merge_import_carries_a_public_line_the_source_namespace_wraps(
+    tmp_path: Path,
+):
+    """A public line that fits, but not under the longer source name, still imports.
+
+    The import re-runs ruff on the reversed source, which wraps the line and adds a
+    trailing comma; the re-export keeps that wrapping. priml #584 failed this way.
+    """
+    source_base = tmp_path / "source-base"
+    (source_base / "pkg").mkdir(parents=True)
+    (source_base / "pkg/module.py").write_text("VALUE = 1\n", encoding="utf-8")
+    config_path = tmp_path / "copy.barista.toml"
+    config_path.write_text(
+        """
+        [workflow]
+        name = "demo"
+        mode = "squash"
+        source_root = ""
+
+        [files]
+        include = ["**"]
+
+        [[transform]]
+        type = "replace"
+        path = "pkg/*.py"
+        before = "from internal.pub."
+        after = "from pub."
+        required = false
+
+        [[transform]]
+        type = "ruff_format"
+        path = "."
+        """,
+        encoding="utf-8",
+    )
+    config = load_config(config_path)
+    public_base = tmp_path / "public-base"
+    export_folder(
+        config=config,
+        source_ref=source_base,
+        destination=public_base,
+        force=True,
+    )
+    line = (
+        "from pub.baselines.oscillator.hidden import "
+        "HiddenData, HiddenDomain, LibraryShooting"
+    )
+    assert len(line) <= 88 < len(line) + len("internal.")
+    public_head = _copy_tree(public_base, destination=tmp_path / "public-head")
+    (public_head / "pkg/module.py").write_text(
+        f"{line}\n\nVALUE = (HiddenData, HiddenDomain, LibraryShooting)\n",
+        encoding="utf-8",
+    )
+    destination = _copy_tree(source_base, destination=tmp_path / "destination")
+
+    import_change_request(
+        ImportRequest(
+            config=config,
+            public_base=public_base,
+            public_head=public_head,
+            source_base=source_base,
+            destination=destination,
+            merge_import=True,
+        ),
+    )
+
+    assert (destination / "pkg/module.py").read_text(encoding="utf-8") == (
+        "from internal.pub.baselines.oscillator.hidden import (\n"
+        "    HiddenData,\n"
+        "    HiddenDomain,\n"
+        "    LibraryShooting,\n"
+        ")\n"
+        "\n"
+        "VALUE = (HiddenData, HiddenDomain, LibraryShooting)\n"
+    )
+
+
+@pytest.mark.cli_python_subprocess
 def test_import_leaves_json_untouched_under_whole_tree_ruff_format(tmp_path: Path):
     """A whole-tree ``ruff_format`` never rewrites an imported JSON file.
 
@@ -6734,6 +6812,98 @@ def test_reformat_reruns_ruff_on_the_reversed_file(
         ),
         (["-m", "ruff", "format", "--no-cache", "src/m.py"], importer.destination),
     ]
+
+
+@pytest.mark.parametrize("in_place", [False, True], ids=["copy", "in-place"])
+def test_formatted_collapses_trailing_commas_where_ruff_formats(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    in_place: bool,
+):
+    """Only a ``ruff_format`` path is re-run, with every magic trailing comma off."""
+    calls: list[tuple[list[str], Path | None]] = []
+    formatted: list[tuple[str, ...]] = []
+
+    class _Runner:
+        def run(self, argv: list[str], *, cwd: Path | None) -> None:
+            calls.append((argv[1:], cwd))
+
+    def apply(root: Path, transforms: tuple[Transform, ...]) -> tuple[()]:
+        formatted.append(tuple(t.id for t in transforms))
+        assert (root / "m.py").read_text(encoding="utf-8") == "V = 1\n"
+        return ()
+
+    monkeypatch.setattr(import_request, "CommandRunner", _Runner)
+    monkeypatch.setattr(import_request, "apply_transforms", apply)
+    importer = _importer(
+        tmp_path,
+        transforms=(
+            Transform(id="b", type="biome_format", path="web"),
+            _rule("a", "b"),
+            Transform(id="rf", type="ruff_format", path="pkg"),
+        ),
+    )
+    (importer.public_head / "m.py").write_text("V = 1\n", encoding="utf-8")
+    tree = importer.public_head if in_place else tmp_path / "formatted"
+
+    snapshot = importer._formatted(importer.public_head, destination=tree)
+
+    assert formatted == [("b", "rf")]
+    assert calls == [
+        (
+            [
+                "-m",
+                "ruff",
+                "format",
+                "--no-cache",
+                "--config",
+                "format.skip-magic-trailing-comma = true",
+                "pkg",
+            ],
+            tree,
+        ),
+    ]
+    assert snapshot.entries == {"m.py": _file(b"V = 1\n")}
+
+
+def test_carry_check_reads_the_export_with_trailing_commas_collapsed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A source line ruff wrapped still carries the one-line public edit."""
+
+    class _Collapse:
+        def run(self, argv: list[str], *, cwd: Path) -> None:
+            assert "format.skip-magic-trailing-comma = true" in argv
+            for path in sorted((cwd / argv[-1]).rglob("*.py")):
+                text = path.read_text(encoding="utf-8")
+                path.write_text(text.replace("f(\n    a,\n)", "f(a)"), encoding="utf-8")
+
+    def export(*, source_ref: Path, destination: Path, **_: object) -> None:
+        shutil.copytree(source_ref, destination, dirs_exist_ok=True)
+
+    def skip(*_: object) -> tuple[()]:
+        return ()
+
+    monkeypatch.setattr(import_request, "CommandRunner", _Collapse)
+    monkeypatch.setattr(import_request, "apply_transforms", skip)
+    monkeypatch.setattr(import_request, "export_folder", export)
+    importer = _importer(
+        tmp_path,
+        transforms=(Transform(id="rf", type="ruff_format", path="."),),
+        merge_import=True,
+    )
+    (importer.public_base / "m.py").write_text("V = 1\n", encoding="utf-8")
+    (importer.public_head / "m.py").write_text("V = 1\nW = f(a)\n", encoding="utf-8")
+    (importer.destination / "m.py").write_text(
+        "V = 1\nW = f(\n    a,\n)\n",
+        encoding="utf-8",
+    )
+
+    importer._check_carries_public_changes(
+        (ImportChange(public="m.py", source="m.py", action="modified"),),
+    )
 
 
 @pytest.mark.parametrize(
