@@ -18,20 +18,12 @@ import time
 
 from treekle import ReadError
 
-from copybarista.config import (
-    FileMove,
-    FileWrite,
-    WorkflowConfig,
-)
+from copybarista.config import FileMove, FileWrite, WorkflowConfig
 from copybarista.delta_render import DeltaError
 from copybarista.errors import ExportError
 from copybarista.globs import GlobSet
 from copybarista.leak_check import enforce_leak_check
-from copybarista.manifest import (
-    ManifestEntry,
-    TransformReport,
-    file_entry,
-)
+from copybarista.manifest import ManifestEntry, TransformReport, file_entry
 from copybarista.pyproject import PyprojectSource
 from copybarista.transforms import apply_transforms
 
@@ -148,10 +140,7 @@ class WorkflowRunner:
             files=entries_tuple,
             globstar=self.config.globstar,
         )
-        entries_tuple = _apply_transform_destinations(
-            entries_tuple,
-            config=self.config,
-        )
+        entries_tuple = _apply_transform_destinations(entries_tuple, config=self.config)
         _record_phase(
             record_phase,
             "transforms",
@@ -174,11 +163,7 @@ class WorkflowRunner:
             "final_manifest",
             time.perf_counter() - manifest_started,
         )
-        return StagedTree(
-            root=staging,
-            files=files,
-            transforms=reports,
-        )
+        return StagedTree(root=staging, files=files, transforms=reports)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -274,11 +259,7 @@ def _copy_selected(
             ),
         )
     total_sec = time.perf_counter() - started
-    _record_phase(
-        record_phase,
-        f"{phase_prefix}select",
-        max(total_sec - copy_sec, 0),
-    )
+    _record_phase(record_phase, f"{phase_prefix}select", max(total_sec - copy_sec, 0))
     _record_phase(record_phase, f"{phase_prefix}copy", copy_sec)
     return tuple(entries)
 

@@ -95,10 +95,7 @@ def test_folder_export_filters_transforms_and_cleans_stale_files(tmp_path: Path)
     assert [
         (transform.id, transform.changed, transform.count)
         for transform in manifest.transforms
-    ] == [
-        ("1:replace:module_test.py", 1, 1),
-        ("2:strip_block:README.md", 1, 1),
-    ]
+    ] == [("1:replace:module_test.py", 1, 1), ("2:strip_block:README.md", 1, 1)]
     assert [
         (file.source, file.destination, file.count)
         for transform in manifest.transforms

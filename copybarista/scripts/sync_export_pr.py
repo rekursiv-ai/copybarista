@@ -1078,14 +1078,8 @@ def _preleakcheck_validation(*, project: Path) -> None:
     """Run the cheap source checks that gate the export."""
     uv_run = _uv_project_run(project)
     _run(["uv", "--quiet", "--project", str(project), "sync", "--all-groups"])
-    _run(
-        [*uv_run, "ruff", "check", "--no-fix", "--no-cache", "."],
-        cwd=project,
-    )
-    _run(
-        [*uv_run, "ruff", "format", "--check", "--no-cache", "."],
-        cwd=project,
-    )
+    _run([*uv_run, "ruff", "check", "--no-fix", "--no-cache", "."], cwd=project)
+    _run([*uv_run, "ruff", "format", "--check", "--no-cache", "."], cwd=project)
 
 
 def _postleakcheck_validation(*, project: Path) -> None:
@@ -1654,16 +1648,7 @@ def _current_pr(*, branch: str, repo: str, cwd: Path) -> CurrentPr | None:
     if not _gh_pr_exists(branch=branch, repo=repo, cwd=cwd):
         return None
     result = _run_gh(
-        [
-            "gh",
-            "pr",
-            "view",
-            branch,
-            "--repo",
-            repo,
-            "--json",
-            "number,title,body,url",
-        ],
+        ["gh", "pr", "view", branch, "--repo", repo, "--json", "number,title,body,url"],
         cwd=cwd,
         capture=True,
     )
@@ -1796,14 +1781,7 @@ def _source_pr_metadata(
     else:
         revspec = current_source_rev
     result = _run(
-        [
-            "git",
-            "log",
-            "-z",
-            "--reverse",
-            "--format=%H%x00%aN%x00%aE%x00%B",
-            revspec,
-        ],
+        ["git", "log", "-z", "--reverse", "--format=%H%x00%aN%x00%aE%x00%B", revspec],
         cwd=source_dir,
         capture=True,
     )
@@ -1944,11 +1922,7 @@ def _open_or_update_export_pr(*, request: ExportRequest, pr_plan: PrReplayPlan) 
         return False
 
     # Asked now, not taken from ``pr_plan``: the PR it saw may have merged since.
-    if _gh_pr_exists(
-        branch=branch,
-        repo=request.target_repo,
-        cwd=request.public_dir,
-    ):
+    if _gh_pr_exists(branch=branch, repo=request.target_repo, cwd=request.public_dir):
         _edit_export_pr(request=request, title=pr_plan.state.title)
         return True
     _run_gh(
@@ -2451,10 +2425,7 @@ def _recover_body_entries(
             commit_sha=commit_sha,
             forbidden_text=forbidden_text,
         )
-        authors = _append_source_author(
-            authors=authors,
-            author=author,
-        )
+        authors = _append_source_author(authors=authors, author=author)
         _log(
             "Recovered PR entry author: "
             f"marker={_short_source_marker(entry.commit_sha)} "

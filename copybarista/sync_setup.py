@@ -106,10 +106,7 @@ the pin.
 # repo-to-loop import validation. Both workflows run the same test suite, so
 # they MUST provision the same system tools; rendering this single setting into
 # both generated workflows keeps their environments aligned by construction.
-DEFAULT_SYSTEM_PACKAGES: Final = (
-    "ripgrep",
-    "fd-find",
-)
+DEFAULT_SYSTEM_PACKAGES: Final = ("ripgrep", "fd-find")
 
 # The PostgreSQL major a generated workflow installs from PGDG when a package
 # lists ``postgresql`` in ``system_packages``. Mirrors PG_MAJOR in
@@ -283,11 +280,7 @@ def load_sync_settings(path: Path) -> SyncSettings:
         copybarista_project_path=_required_str(sync, "copybarista_project_path"),
         release_check_script=_optional_str(sync, "release_check_script", default=""),
         forbidden_pr_text=_required_str_tuple(sync, "forbidden_pr_text"),
-        export_watch_paths=_optional_str_tuple(
-            sync,
-            "export_watch_paths",
-            default=(),
-        ),
+        export_watch_paths=_optional_str_tuple(sync, "export_watch_paths", default=()),
         validation_python_versions=_optional_str_tuple(
             sync,
             "validation_python_versions",
@@ -325,16 +318,8 @@ def load_sync_settings(path: Path) -> SyncSettings:
         sync_app_slug=_optional_str(sync, "sync_app_slug", default=""),
         export_branch_prefix=_optional_str(sync, "export_branch_prefix", default=""),
         import_branch_prefix=_optional_str(sync, "import_branch_prefix", default=""),
-        pr_default_title=_optional_pr_str(
-            pull_request,
-            "default_title",
-            default="",
-        ),
-        pr_default_body=_optional_pr_str(
-            pull_request,
-            "default_body",
-            default="",
-        ),
+        pr_default_title=_optional_pr_str(pull_request, "default_title", default=""),
+        pr_default_body=_optional_pr_str(pull_request, "default_body", default=""),
         require_pr_metadata=_optional_pr_bool(
             pull_request,
             "require_pr_metadata",
@@ -744,10 +729,7 @@ def export_workflow(settings: SyncSettings, *, inputs: tuple[str, ...]) -> str:
         ),
     )
     unwatched = [path for path in dict.fromkeys(inputs) if not watched.matches(path)]
-    pr_replay_flags = _shell_args(
-        _pr_replay_args(settings),
-        indent="            ",
-    )
+    pr_replay_flags = _shell_args(_pr_replay_args(settings), indent="            ")
     release_check_arg = (
         f"            --release-check-script {_sh(settings.release_check_script)} \\\n"
         if settings.release_check_script
@@ -987,9 +969,7 @@ def _validate_import_workflow_yaml(
             )
     job_if = job.get("if", "")
     if not isinstance(job_if, str):
-        raise ConfigError(
-            "<repo>-to-loop.yml jobs.import-change.if must be a string.",
-        )
+        raise ConfigError("<repo>-to-loop.yml jobs.import-change.if must be a string.")
     for text in (
         "github.event.pull_request.head.repo.full_name == github.repository",
         f"!startsWith(github.event.pull_request.head.ref, {_github_expr_str(settings.export_prefix)})",

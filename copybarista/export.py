@@ -8,9 +8,7 @@ from typing import TYPE_CHECKING
 import tempfile
 import time
 
-from copybarista.destinations import (
-    write_folder_destination,
-)
+from copybarista.destinations import write_folder_destination
 from copybarista.manifest import ExportManifest
 from copybarista.workflow import WorkflowRunner
 

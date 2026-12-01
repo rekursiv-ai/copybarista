@@ -403,16 +403,8 @@ def test_workflow_runner_never_ships_the_delta(
         encoding="utf-8",
     )
     (source_ref / "project/.export/SECURITY.md").write_text("s\n", encoding="utf-8")
-    config = _config(
-        copies=(FileCopy(source="project/.export", destination="."),),
-    )
-    config = replace(
-        config,
-        files=replace(
-            config.files,
-            exclude=exclude,
-        ),
-    )
+    config = _config(copies=(FileCopy(source="project/.export", destination="."),))
+    config = replace(config, files=replace(config.files, exclude=exclude))
     raw: dict[str, object] = {
         "workflow": {"source_root": "project"},
         "files": {
@@ -695,9 +687,7 @@ def test_workflow_runner_skips_a_file_copy_its_own_filter_excludes(tmp_path: Pat
     assert [entry.destination for entry in staged.files] == ["app.py"]
 
 
-def test_workflow_runner_rejects_a_selected_pyproject_beside_its_delta(
-    tmp_path: Path,
-):
+def test_workflow_runner_rejects_a_selected_pyproject_beside_its_delta(tmp_path: Path):
     source_ref = tmp_path / "repo"
     (source_ref / "project").mkdir(parents=True)
     (source_ref / "pyproject.toml").write_text("b = 1\n", encoding="utf-8")

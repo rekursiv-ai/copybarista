@@ -65,16 +65,7 @@ def render(input_path: Path, output_path: Path, width: int, scale: int) -> None:
         )
         output_path.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(  # noqa: S603 -- fixed command with generated input.
-            [
-                cwebp,
-                "-lossless",
-                "-z",
-                "9",
-                "-quiet",
-                str(png),
-                "-o",
-                str(output_path),
-            ],
+            [cwebp, "-lossless", "-z", "9", "-quiet", str(png), "-o", str(output_path)],
             check=True,
         )
 

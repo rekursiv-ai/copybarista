@@ -19,11 +19,7 @@ from copybarista.commands import CommandRunner
 from copybarista.config import Transform
 from copybarista.errors import ExportError, TransformError
 from copybarista.lib.userdirs import cache_dir
-from copybarista.manifest import (
-    ManifestEntry,
-    TransformFileReport,
-    TransformReport,
-)
+from copybarista.manifest import ManifestEntry, TransformFileReport, TransformReport
 from copybarista.transforms import (
     apply_transforms,
     biome_format,
@@ -256,10 +252,7 @@ def test_adjacent_replaces_each_see_what_the_earlier_ones_wrote(tmp_path: Path):
 
     reports = apply_transforms(
         tmp_path,
-        (
-            _replace_rule("x-to-y", "x", "y"),
-            _replace_rule("y-to-z", "y", "z"),
-        ),
+        (_replace_rule("x-to-y", "x", "y"), _replace_rule("y-to-z", "y", "z")),
     )
 
     assert first.read_text(encoding="utf-8") == "z z\n"
@@ -714,14 +707,7 @@ def test_move_renames_directory(tmp_path: Path):
 
     (result,) = apply_transforms(
         tmp_path,
-        (
-            Transform(
-                id="move-dir",
-                type="move",
-                path="old",
-                destination="new",
-            ),
-        ),
+        (Transform(id="move-dir", type="move", path="old", destination="new"),),
     )
 
     assert not (tmp_path / "old").exists()
@@ -1107,19 +1093,19 @@ def test_ruff_format_uses_current_python_environment(
     monkeypatch.setattr(transforms, "CommandRunner", FakeRunner)
     (tmp_path / "module.py").write_text("x = 1\n", encoding="utf-8")
 
-    apply_transforms(
-        tmp_path,
-        (
-            Transform(
-                id="ruff",
-                type="ruff_format",
-                path=".",
-            ),
-        ),
-    )
+    apply_transforms(tmp_path, (Transform(id="ruff", type="ruff_format", path="."),))
 
     assert calls == [
-        [sys.executable, "-m", "ruff", "format", "--no-cache", "."],
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "format",
+            "--no-cache",
+            "--config",
+            "format.skip-magic-trailing-comma = true",
+            ".",
+        ],
         [
             sys.executable,
             "-m",
@@ -1370,10 +1356,7 @@ def test_uncomment_inline_ignores_block_marker_lines(tmp_path: Path):
 
 def test_uncomment_block_missing_end_raises(tmp_path: Path):
     path = tmp_path / "config.py"
-    path.write_text(
-        "# copybarista:external:start\n# x = 1\n",
-        encoding="utf-8",
-    )
+    path.write_text("# copybarista:external:start\n# x = 1\n", encoding="utf-8")
 
     with pytest.raises(TransformError, match="end marker"):
         apply_transforms(
@@ -1417,10 +1400,7 @@ def test_uncomment_block_closes_at_the_next_end_marker(
         ("# x = 1  # MARK\n\ny = 2\n", "x = 1\n\ny = 2\n"),
     ],
 )
-def test_uncomment_keeps_the_ending_it_was_given(
-    source: str,
-    uncommented: str,
-) -> None:
+def test_uncomment_keeps_the_ending_it_was_given(source: str, uncommented: str) -> None:
     """Uncommenting rewrites marked lines only, never how the text ends.
 
     An empty text used to come back as a lone newline.
@@ -1545,9 +1525,7 @@ def test_every_text_transform_honors_one_or_more_globstar(
     assert [file.destination for file in report.files] == ["sub/m.py"]
 
 
-def test_apply_transform_alone_walks_root_and_defaults_to_one_or_more(
-    tmp_path: Path,
-):
+def test_apply_transform_alone_walks_root_and_defaults_to_one_or_more(tmp_path: Path):
     """Called without a listing or a globstar, it lists ``root`` itself."""
     (tmp_path / "sub").mkdir()
     (tmp_path / "m.py").write_text("X\n", encoding="utf-8")
@@ -2513,10 +2491,7 @@ def test_real_ruff_cleans_and_formats_only_the_stage_from_another_cwd(
     source = "import os\nvalue= [1,2]\n"
     for root in (stage, outside):
         (root / "pkg" / "a").mkdir(parents=True)
-        (root / "ruff.toml").write_text(
-            '[lint]\nselect = ["F401"]\n',
-            encoding="utf-8",
-        )
+        (root / "ruff.toml").write_text('[lint]\nselect = ["F401"]\n', encoding="utf-8")
         (root / "pkg" / "a" / "m.py").write_text(source, encoding="utf-8")
         (root / "pkg" / "a-m.py").write_text(source, encoding="utf-8")
     (stage / "pkg" / "clean.py").write_text("value = 3\n", encoding="utf-8")
@@ -2549,13 +2524,46 @@ def test_real_ruff_cleans_and_formats_only_the_stage_from_another_cwd(
                 destination="pkg/a/m.py",
                 count=1,
             ),
-            TransformFileReport(
-                source="pkg/a-m.py",
-                destination="pkg/a-m.py",
-                count=1,
-            ),
+            TransformFileReport(source="pkg/a-m.py", destination="pkg/a-m.py", count=1),
         ),
     )
+
+
+def test_real_ruff_export_wraps_by_width_not_by_trailing_comma(tmp_path: Path) -> None:
+    """A wrap the source keeps only for its trailing comma does not ship.
+
+    An import re-wraps a public line that a longer source name pushes past the
+    width; ruff's magic trailing comma would keep it wrapped on every export.
+    """
+    flat = "from pub.m import alpha, beta\n\nVALUE = (alpha, beta)\n"
+    long = (
+        "RESULT = combine(\n"
+        "    first_argument_name,\n"
+        "    second_argument_name,\n"
+        "    third_argument_name,\n"
+        "    fourth_argument,\n"
+        ")\n"
+    )
+    (tmp_path / "wrapped.py").write_text(
+        "from pub.m import (\n    alpha,\n    beta,\n)\n\nVALUE = (alpha, beta)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "flat.py").write_text(flat, encoding="utf-8")
+    (tmp_path / "long.py").write_text(long.replace(",\n)", "\n)"), encoding="utf-8")
+
+    apply_transforms(tmp_path, (Transform(id="ruff", type="ruff_format", path="."),))
+
+    assert (tmp_path / "wrapped.py").read_text(encoding="utf-8") == flat
+    assert (tmp_path / "flat.py").read_text(encoding="utf-8") == flat
+    assert (tmp_path / "long.py").read_text(encoding="utf-8") == long
+    # Plain ruff format, as a public checkout runs it, leaves the export alone.
+    check = subprocess.run(
+        [sys.executable, "-m", "ruff", "format", "--check", "--no-cache", "."],
+        cwd=tmp_path,
+        check=False,
+        capture_output=True,
+    )
+    assert check.returncode == 0, check.stdout
 
 
 @pytest.mark.parametrize("target", ["pkg", "pkg/deep/m.py"])
@@ -2610,12 +2618,7 @@ def _if_else(path: str) -> Transform:
 
 
 def _entry(source: str, destination: str) -> ManifestEntry:
-    return ManifestEntry(
-        source=source,
-        destination=destination,
-        size=0,
-        sha256="",
-    )
+    return ManifestEntry(source=source, destination=destination, size=0, sha256="")
 
 
 if __name__ == "__main__":

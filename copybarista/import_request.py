@@ -128,11 +128,7 @@ def _tree_file(path: Path) -> TreeEntry:
     """Build a deterministic snapshot entry for one regular file."""
     mode = stat.S_IMODE(path.stat().st_mode)
     executable = bool(mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH))
-    return TreeEntry(
-        kind="file",
-        data=path.read_bytes(),
-        executable=executable,
-    )
+    return TreeEntry(kind="file", data=path.read_bytes(), executable=executable)
 
 
 def _is_metadata_path(public_path: str) -> bool:
@@ -174,10 +170,7 @@ class TreeSnapshot:
         if root.is_symlink() or not root.is_dir():
             raise ImportRequestError(f"Cannot snapshot tree root: {root}")
         entries: dict[str, TreeEntry] = {}
-        for current, dirnames, filenames in walk(
-            root,
-            onerror=_raise_snapshot_error,
-        ):
+        for current, dirnames, filenames in walk(root, onerror=_raise_snapshot_error):
             current_path = Path(current)
             dirnames.sort()
             for dirname in tuple(dirnames):
@@ -1442,7 +1435,6 @@ class ChangeRequestImporter:
                 destination=Path(exported),
                 force=True,
             )
-            _ = self._formatted(Path(exported), destination=Path(exported))
             base = self._formatted(self.public_base, destination=Path(base_dir))
             head = self._formatted(self.public_head, destination=Path(head_dir))
             lost: list[str] = []
@@ -1477,39 +1469,20 @@ class ChangeRequestImporter:
             )
 
     def _formatted(self, public: Path, *, destination: Path) -> TreeSnapshot:
-        """Return ``public`` formatted as export does, magic trailing commas collapsed."""
-        if public != destination:
-            # pragma: no mutate start -- Skipping a public checkout's history only saves time.
-            shutil.copytree(
-                public,
-                destination,
-                symlinks=True,
-                ignore=shutil.ignore_patterns(*VCS_DIRS),
-                dirs_exist_ok=True,
-            )
-            # pragma: no mutate end
-        formatters = tuple(
-            t for t in self.config.transforms if t.type in FORMAT_TRANSFORMS
+        """Return ``public`` as the export's format transforms leave it."""
+        # pragma: no mutate start -- Skipping a public checkout's history only saves time.
+        shutil.copytree(
+            public,
+            destination,
+            symlinks=True,
+            ignore=shutil.ignore_patterns(*VCS_DIRS),
+            dirs_exist_ok=True,
         )
-        _ = apply_transforms(destination, formatters)
-        # The import re-wraps a line the longer source name pushes past the width,
-        # and the trailing comma ruff adds keeps it wrapped on export. Collapsing
-        # every magic trailing comma makes wrapping alone never read as a change.
-        for transform in formatters:
-            if transform.type == "ruff_format":
-                CommandRunner().run(
-                    [
-                        sys.executable,
-                        "-m",
-                        "ruff",
-                        "format",
-                        "--no-cache",
-                        "--config",
-                        "format.skip-magic-trailing-comma = true",
-                        transform.path,
-                    ],
-                    cwd=destination,
-                )
+        # pragma: no mutate end
+        _ = apply_transforms(
+            destination,
+            tuple(t for t in self.config.transforms if t.type in FORMAT_TRANSFORMS),
+        )
         return TreeSnapshot.from_root(destination)
 
     # A rendered ``pyproject.toml`` is compared by content: folding a public edit
@@ -1592,11 +1565,7 @@ def _exported_until(
         if (
             earlier.type == "move"
             or earlier.type in FORMAT_TRANSFORMS
-            or not _matches_transform(
-                earlier,
-                match_path,
-                globstar,
-            )
+            or not _matches_transform(earlier, match_path, globstar)
         ):
             continue
         if earlier.type == "replace":
@@ -2176,9 +2145,7 @@ def _uncomment_source_blocks(
                 blocks.append(
                     _SourceBlock(
                         text="".join(lines[block_start:index]),
-                        exported_start=len(
-                            exported_prefix.splitlines(keepends=True),
-                        ),
+                        exported_start=len(exported_prefix.splitlines(keepends=True)),
                     ),
                 )
             continue
@@ -2219,9 +2186,7 @@ def _else_source_blocks(source_text: str, transform: Transform) -> list[_SourceB
                 blocks.append(
                     _SourceBlock(
                         text="".join(lines[block_start:index]),
-                        exported_start=len(
-                            exported_prefix.splitlines(keepends=True),
-                        ),
+                        exported_start=len(exported_prefix.splitlines(keepends=True)),
                     ),
                 )
             continue
@@ -2721,10 +2686,7 @@ def _validate_import_destination(destination: Path) -> None:
 # checkout.
 def _validated_target(*, destination: Path, relative_path: str) -> Path:
     """Return a destination target after escape and metadata checks."""
-    target = _relative_target(
-        destination=destination,
-        relative_path=relative_path,
-    )
+    target = _relative_target(destination=destination, relative_path=relative_path)
     root = destination.resolve()
     relative = Path(relative_path)
     current = destination
@@ -2798,9 +2760,7 @@ def _validate_directory_replacement_owners(
         public_head.entries,
     )
     for public_root in sorted(replaced_directories):
-        replacement_source = PurePosixPath(
-            mapper.source_path(public_root),
-        )
+        replacement_source = PurePosixPath(mapper.source_path(public_root))
         for public_path, owner in source_owners.items():
             path = PurePosixPath(public_path)
             if not path.is_relative_to(public_root) or path == PurePosixPath(

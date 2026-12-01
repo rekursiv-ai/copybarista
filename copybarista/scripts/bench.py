@@ -24,9 +24,7 @@ import time
 from treekle import json_dumps
 
 from copybarista.config import load_config
-from copybarista.destinations import (
-    write_folder_destination,
-)
+from copybarista.destinations import write_folder_destination
 from copybarista.manifest import ExportManifest
 from copybarista.workflow import WorkflowRunner
 
@@ -117,12 +115,7 @@ def run_copybarista_benchmark(
     return _result(name="copybarista", samples=samples)
 
 
-def build_report(
-    config_path: Path,
-    source_ref: Path,
-    *,
-    runs: int,
-) -> BenchmarkReport:
+def build_report(config_path: Path, source_ref: Path, *, runs: int) -> BenchmarkReport:
     """Build a benchmark report for Copybarista.
 
     Args:

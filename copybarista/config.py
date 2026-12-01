@@ -509,8 +509,7 @@ def parse_config(raw: dict[str, object]) -> WorkflowConfig:
     selection = FileSelection(
         include=tuple(
             _glob_list(
-                _string_list(files, "include", default=("**",)),
-                "files.include",
+                _string_list(files, "include", default=("**",)), "files.include"
             ),
         ),
         exclude=tuple(
@@ -683,9 +682,7 @@ def workflow_to_toml(config: WorkflowConfig) -> str:
             lines.append(f"end = {_toml_string(transform.end)}")
             if transform.else_marker:
                 lines.append(f"else = {_toml_string(transform.else_marker)}")
-            lines.append(
-                f"inclusive = {'true' if transform.inclusive else 'false'}",
-            )
+            lines.append(f"inclusive = {'true' if transform.inclusive else 'false'}")
         elif transform.type == "internal_lines":
             lines.append(f"start = {_toml_string(transform.start)}")
         elif transform.type == "uncomment":
@@ -702,17 +699,11 @@ def _parse_leak_check(raw: dict[str, object]) -> LeakCheck:
     return LeakCheck(
         forbidden_text=tuple(
             _parse_forbidden_text_rule(idx=idx, raw_rule=entry)
-            for idx, entry in enumerate(
-                _list(policy, "forbidden_text"),
-                start=1,
-            )
+            for idx, entry in enumerate(_list(policy, "forbidden_text"), start=1)
         ),
         forbidden_path=tuple(
             _parse_forbidden_path_rule(idx=idx, raw_rule=entry)
-            for idx, entry in enumerate(
-                _list(policy, "forbidden_path"),
-                start=1,
-            )
+            for idx, entry in enumerate(_list(policy, "forbidden_path"), start=1)
         ),
     )
 
@@ -787,13 +778,7 @@ def _parse_file_copy(idx: int, raw_copy: object) -> FileCopy:
     raw_copy = cast(dict[str, object], raw_copy)
     _check_keys(
         raw_copy,
-        {
-            "source",
-            "destination",
-            "include",
-            "exclude",
-            "use_default_python_excludes",
-        },
+        {"source", "destination", "include", "exclude", "use_default_python_excludes"},
         f"files.copy[{idx}]",
     )
     source = _relative_path(_string(raw_copy, "source"), "files.copy.source")
@@ -1251,11 +1236,7 @@ def _dict_value(
     return cast(dict[str, object], value)
 
 
-def _string(
-    data: dict[str, object],
-    key: str,
-    default: str | None = None,
-) -> str:
+def _string(data: dict[str, object], key: str, default: str | None = None) -> str:
     """Read a TOML string value."""
     value = data.get(key, default)
     if not isinstance(value, str):

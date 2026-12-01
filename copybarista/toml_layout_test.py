@@ -76,10 +76,7 @@ def test_layout_reads_inline_tables_and_nested_lists():
         ("a = {x = 1}  # N.\nb = 1\n", "a = {x = 1}\n# N.\nb = 1\n"),
     ],
 )
-def test_layout_tells_a_comment_inside_a_value_from_one_after_it(
-    left: str,
-    right: str,
-):
+def test_layout_tells_a_comment_inside_a_value_from_one_after_it(left: str, right: str):
     assert layout(left) != layout(right)
 
 

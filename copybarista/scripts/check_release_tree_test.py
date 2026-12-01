@@ -427,9 +427,7 @@ def test_the_published_tree_passes_release_policy(tmp_path: Path) -> None:
     assert check_tree(root=tmp_path) == ()
 
 
-def test_parser_uses_the_third_docstring_line(
-    monkeypatch: pytest.MonkeyPatch,
-):
+def test_parser_uses_the_third_docstring_line(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         check_release_tree,
         "__doc__",

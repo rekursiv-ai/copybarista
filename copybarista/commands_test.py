@@ -8,10 +8,7 @@ import sys
 
 import pytest
 
-from copybarista.commands import (
-    CommandRunner,
-    resolve_executable,
-)
+from copybarista.commands import CommandRunner, resolve_executable
 from copybarista.errors import ExportError
 
 
@@ -20,9 +17,7 @@ if TYPE_CHECKING:
 
 
 def test_command_runner_returns_captured_output():
-    result = CommandRunner().run(
-        [sys.executable, "-c", "print('hello')"],
-    )
+    result = CommandRunner().run([sys.executable, "-c", "print('hello')"])
 
     assert result.returncode == 0
     assert result.stdout == "hello\n"

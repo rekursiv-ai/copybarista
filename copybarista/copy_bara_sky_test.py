@@ -629,10 +629,9 @@ def test_move_subtree_to_root_becomes_copy_to_root(tmp_path: Path):
 
     config = load_config(config_path)
 
-    assert (
-        "project/.export",
-        ".",
-    ) in [(copy.source, copy.destination) for copy in config.files.copy]
+    assert ("project/.export", ".") in [
+        (copy.source, copy.destination) for copy in config.files.copy
+    ]
 
 
 def test_subtree_copy_skips_a_local_virtualenv(tmp_path: Path):
@@ -1033,9 +1032,7 @@ def test_a_chain_of_renames_lands_the_copy_at_its_final_path(tmp_path: Path):
     assert not (output / "B.md").exists()
 
 
-def test_moving_a_second_origin_root_is_not_a_rival_source_root_move(
-    tmp_path: Path,
-):
+def test_moving_a_second_origin_root_is_not_a_rival_source_root_move(tmp_path: Path):
     """Only the move the package nests under is the source-root move.
 
     ``origin_files`` may name several ``/**`` roots -- the package plus vendored
@@ -2290,15 +2287,7 @@ def test_cli_export_accepts_sky_config(tmp_path: Path):
         """,
     )
 
-    main(
-        [
-            "export",
-            str(config_path),
-            str(source),
-            "--folder-dir",
-            str(output_path),
-        ],
-    )
+    main(["export", str(config_path), str(source), "--folder-dir", str(output_path)])
 
     assert (output_path / "README.md").read_text(encoding="utf-8") == "hello\n"
 
@@ -2700,10 +2689,7 @@ def test_rejects_invalid_sky_syntax(tmp_path: Path):
             ),
             "core.replace paths must not have exclude patterns",
         ),
-        (
-            f"t = {_STRIP_TWO_PATHS}\n",
-            "multiline strip replacement supports one path",
-        ),
+        (f"t = {_STRIP_TWO_PATHS}\n", "multiline strip replacement supports one path"),
         (
             (
                 "t = core.replace(before = '# copybarista:if\\na\\n"
@@ -2725,11 +2711,7 @@ def test_rejects_invalid_sky_syntax(tmp_path: Path):
         ),
     ],
 )
-def test_rejects_unsupported_sky_expressions(
-    tmp_path: Path,
-    source: str,
-    message: str,
-):
+def test_rejects_unsupported_sky_expressions(tmp_path: Path, source: str, message: str):
     config_path = _write_sky(tmp_path, source)
 
     with pytest.raises(ConfigError, match=_exactly(message)):
@@ -2747,11 +2729,7 @@ def test_rejects_unsupported_sky_expressions(
         ),
     ],
 )
-def test_rejects_unsupported_sky_helper_calls(
-    tmp_path: Path,
-    body: str,
-    message: str,
-):
+def test_rejects_unsupported_sky_helper_calls(tmp_path: Path, body: str, message: str):
     config_path = _write_sky(
         tmp_path,
         f"""
@@ -3301,10 +3279,7 @@ _STRIPPED = Transform(
         pytest.param(
             f"core.reverse([{_REPLACE_AB}, "
             "core.replace(before = 'c', after = 'd', paths = glob(['a.py']))])",
-            [
-                replace(_R2, before="d", after="c"),
-                replace(_R1, before="b", after="a"),
-            ],
+            [replace(_R2, before="d", after="c"), replace(_R1, before="b", after="a")],
             id="reverse",
         ),
     ],

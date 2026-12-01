@@ -117,9 +117,7 @@ def run(argv: list[str] | None = None) -> int:
         runner_temp=Path(flags.runner_temp).resolve(),
         validation_commands=tuple(flags.validation_command),
         refresh_public_lockfile=flags.refresh_public_lockfile,
-        record_on_validation_failure=_string_bool(
-            flags.record_on_validation_failure,
-        ),
+        record_on_validation_failure=_string_bool(flags.record_on_validation_failure),
     )
     run_import_sync(request)
     return 0
@@ -1130,12 +1128,7 @@ def _commit_author(name: str, email: str) -> str:
 
 def _git_has_changes(*, path: Path) -> bool:
     """Return whether a checkout has changes anywhere, as the commit stages them all."""
-    result = _run(
-        ["git", "status", "--porcelain"],
-        cwd=path,
-        check=False,
-        capture=True,
-    )
+    result = _run(["git", "status", "--porcelain"], cwd=path, check=False, capture=True)
     return bool(result.stdout.strip())
 
 
@@ -1261,13 +1254,7 @@ def _branch_contains_tree(*, public_dir: Path, branch: str, tree_sha: str) -> bo
     remote_ref = f"refs/remotes/origin/{branch}"
     # actions/checkout fetches only its requested ref, even with full history.
     _run(
-        [
-            "git",
-            "fetch",
-            "--no-tags",
-            "origin",
-            f"+refs/heads/{branch}:{remote_ref}",
-        ],
+        ["git", "fetch", "--no-tags", "origin", f"+refs/heads/{branch}:{remote_ref}"],
         cwd=public_dir,
         check=False,
         capture=True,
@@ -1322,12 +1309,7 @@ def _gh_pr_exists(*, branch: str, repo: str, cwd: Path) -> bool:
 def _fetch_branch(*, branch: str, cwd: Path) -> None:
     """Fetch a remote branch if it exists without failing on first import."""
     _run(
-        [
-            "git",
-            "fetch",
-            "origin",
-            f"refs/heads/{branch}:refs/remotes/origin/{branch}",
-        ],
+        ["git", "fetch", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}"],
         cwd=cwd,
         check=False,
     )

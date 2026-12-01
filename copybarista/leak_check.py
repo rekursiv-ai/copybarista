@@ -112,11 +112,7 @@ def check_leaks(
     )
 
 
-def enforce_leak_check(
-    *,
-    root: Path,
-    config: WorkflowConfig,
-) -> None:
+def enforce_leak_check(*, root: Path, config: WorkflowConfig) -> None:
     """Raise when a transformed tree violates the workflow's leak-check policy.
 
     Args:

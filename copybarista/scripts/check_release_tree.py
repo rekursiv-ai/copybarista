@@ -37,13 +37,7 @@ BLOCKED_DIR_NAMES = frozenset(
         "htmlcov",
     ),
 )
-BLOCKED_ROOT_PATHS = frozenset(
-    (
-        "copy.bara.sky",
-        "copy.barista.toml",
-        "site",
-    ),
-)
+BLOCKED_ROOT_PATHS = frozenset(("copy.bara.sky", "copy.barista.toml", "site"))
 BLOCKED_EXACT_PATHS = frozenset((".github/workflows/pages.yml",))
 TEXT_SCAN_NAMES = frozenset((".gitignore", ".pre-commit-config.yaml"))
 TEXT_SCAN_SUFFIXES = frozenset((".md", ".mmd", ".py", ".toml", ".yaml", ".yml"))
@@ -194,10 +188,7 @@ def _content_errors(root: Path) -> tuple[str, ...]:
         # regions stripped by marker. A surviving marker means the strip did not
         # run, so it -- not any particular exclude line -- is what to block.
         ".pre-commit-config.yaml": ("copybarista:internal",),
-        "pyproject.toml": (
-            '"private/**"',
-            '"private/testdata/**/*.py"',
-        ),
+        "pyproject.toml": ('"private/**"', '"private/testdata/**/*.py"'),
     }
     # Standard library only: the script runs by path from a bare checkout, where
     # neither this package nor its dependencies are importable.

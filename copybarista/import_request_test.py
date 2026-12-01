@@ -67,9 +67,7 @@ if TYPE_CHECKING:
     from copybarista.globs import Globstar
 
 
-def test_import_public_edit_maps_to_source_root_and_reverses_replace(
-    tmp_path: Path,
-):
+def test_import_public_edit_maps_to_source_root_and_reverses_replace(tmp_path: Path):
     paths = _fixture(tmp_path)
     public_head = _copy_tree(paths.public_base, tmp_path / "public-head")
     (public_head / "pkg/module.py").write_text(
@@ -90,13 +88,7 @@ def test_import_public_edit_maps_to_source_root_and_reverses_replace(
 
     assert [
         (change.public, change.source, change.action) for change in result.changes
-    ] == [
-        (
-            "pkg/module.py",
-            "internal/demo/pkg/module.py",
-            "modified",
-        ),
-    ]
+    ] == [("pkg/module.py", "internal/demo/pkg/module.py", "modified")]
     assert (destination / "internal/demo/pkg/module.py").read_text(
         encoding="utf-8",
     ) == ("from internal.demo import api\nVALUE = 'head'\n")
@@ -586,11 +578,7 @@ def test_merge_import_accepts_a_public_change_the_export_reformats(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Formatting alone, ruff's on the render and none on public, is not a loss."""
-    monkeypatch.setattr(
-        _Ruff,
-        "formatted",
-        {"max(\n    1,\n    2\n)": "max(1, 2)"},
-    )
+    monkeypatch.setattr(_Ruff, "formatted", {"max(\n    1,\n    2\n)": "max(1, 2)"})
     monkeypatch.setattr(import_request, "CommandRunner", _Ruff)
     monkeypatch.setattr(transforms, "CommandRunner", _Ruff)
     source_base = tmp_path / "source-base"
@@ -791,9 +779,7 @@ def test_merge_import_conflicts_on_a_file_both_sides_added(tmp_path: Path):
         )
 
 
-def test_merge_import_replaces_a_drifted_file_public_turned_from_a_link(
-    tmp_path: Path,
-):
+def test_merge_import_replaces_a_drifted_file_public_turned_from_a_link(tmp_path: Path):
     """A type change force-propagates; it is never merged against the link's text."""
     source_base = tmp_path / "source-base"
     source_base.mkdir()
@@ -1059,10 +1045,7 @@ def test_import_filtered_copy_and_root_copy_survive_reexport(tmp_path: Path):
     (public_head / "LICENSES/Bar").write_text("edited bar\n", encoding="utf-8")
     (public_head / "LICENSES/Foo").write_text("edited foo\n", encoding="utf-8")
     (public_head / "LICENSES/Baz").write_text("new root\n", encoding="utf-8")
-    (public_head / "LICENSES/FooNew").write_text(
-        "new dedicated\n",
-        encoding="utf-8",
-    )
+    (public_head / "LICENSES/FooNew").write_text("new dedicated\n", encoding="utf-8")
     destination = _copy_tree(source_base, destination=tmp_path / "destination")
 
     result = import_change_request(
@@ -1090,10 +1073,7 @@ def test_import_uses_forward_owner_for_overlapping_rules(tmp_path: Path):
     (package / "pkg").mkdir(parents=True)
     (package / "pkg/__init__.py").write_text("VALUE = 1\n", encoding="utf-8")
     (package / ".export-a/docs").mkdir(parents=True)
-    (package / ".export-a/docs/guide.md").write_text(
-        "root guide\n",
-        encoding="utf-8",
-    )
+    (package / ".export-a/docs/guide.md").write_text("root guide\n", encoding="utf-8")
     (package / ".export-a/typings").mkdir(parents=True)
     (package / ".export-a/typings/.gitkeep").write_text("", encoding="utf-8")
     (package / ".export-a/ONE.md").write_text("one\n", encoding="utf-8")
@@ -1276,10 +1256,7 @@ def test_import_file_directory_transition(
         source_node.write_text("old\n", encoding="utf-8")
         public_node.write_text("old\n", encoding="utf-8")
 
-    public_head = _copy_tree(
-        paths.public_base,
-        destination=tmp_path / "public-head",
-    )
+    public_head = _copy_tree(paths.public_base, destination=tmp_path / "public-head")
     head_node = public_head / "pkg/node"
     if head_kind == "file":
         shutil.rmtree(head_node)
@@ -1288,10 +1265,7 @@ def test_import_file_directory_transition(
         head_node.unlink()
         head_node.mkdir()
         (head_node / "child.txt").write_text("new\n", encoding="utf-8")
-    destination = _copy_tree(
-        paths.source_base,
-        destination=tmp_path / "destination",
-    )
+    destination = _copy_tree(paths.source_base, destination=tmp_path / "destination")
 
     import_change_request(
         ImportRequest(
@@ -1413,15 +1387,9 @@ def test_import_symlink_to_directory_validates_after_ancestor_replacement(
 def test_merge_import_applies_mode_only_public_change(tmp_path: Path) -> None:
     """A byte-identical public chmod must reach the source checkout."""
     paths = _fixture(tmp_path)
-    public_head = _copy_tree(
-        paths.public_base,
-        destination=tmp_path / "public-head",
-    )
+    public_head = _copy_tree(paths.public_base, destination=tmp_path / "public-head")
     (public_head / "pkg/module.py").chmod(0o755)
-    destination = _copy_tree(
-        paths.source_base,
-        destination=tmp_path / "destination",
-    )
+    destination = _copy_tree(paths.source_base, destination=tmp_path / "destination")
 
     result = import_change_request(
         ImportRequest(
@@ -1444,10 +1412,7 @@ def test_merge_import_replaces_matching_symlink_with_regular_file(
 ) -> None:
     """Equal referent bytes cannot hide a public symlink-to-file change."""
     paths = _fixture(tmp_path)
-    public_head = _copy_tree(
-        paths.public_base,
-        destination=tmp_path / "public-head",
-    )
+    public_head = _copy_tree(paths.public_base, destination=tmp_path / "public-head")
     (public_head / "pkg/module.py").write_text(
         "from copybarista.public import api\nVALUE = 'head'\n",
         encoding="utf-8",
@@ -1459,10 +1424,7 @@ def test_merge_import_replaces_matching_symlink_with_regular_file(
     )
     (source_pkg / "module.py").unlink()
     (source_pkg / "module.py").symlink_to("target.py")
-    destination = _copy_tree(
-        paths.source_base,
-        destination=tmp_path / "destination",
-    )
+    destination = _copy_tree(paths.source_base, destination=tmp_path / "destination")
 
     result = import_change_request(
         ImportRequest(
@@ -1489,10 +1451,7 @@ def test_import_rejects_missing_public_head_without_mutation(
 ) -> None:
     """A missing public checkout is invalid, not an empty desired tree."""
     paths = _fixture(tmp_path)
-    destination = _copy_tree(
-        paths.source_base,
-        destination=tmp_path / "destination",
-    )
+    destination = _copy_tree(paths.source_base, destination=tmp_path / "destination")
     before = TreeSnapshot.from_root(destination)
 
     with pytest.raises(ImportRequestError, match="Public head root"):
@@ -2045,9 +2004,7 @@ def _pyproject_drift_fixture(tmp_path: Path, *, drift: str) -> tuple[Path, Path,
     return source_base, config, public_base
 
 
-def test_merge_import_checks_code_beside_a_rendered_pyproject_as_text(
-    tmp_path: Path,
-):
+def test_merge_import_checks_code_beside_a_rendered_pyproject_as_text(tmp_path: Path):
     """Only the rendered ``pyproject.toml`` is compared by key; code is not TOML."""
     source_base, config, public_base = _pyproject_import_fixture(tmp_path)
     public_head = _copy_tree(public_base, tmp_path / "public-head")
@@ -2362,18 +2319,12 @@ def test_import_rollback_removes_shared_new_parent_directory(
 ) -> None:
     """Rollback removes one shared parent created for multiple new files."""
     paths = _fixture(tmp_path)
-    public_head = _copy_tree(
-        paths.public_base,
-        destination=tmp_path / "public-head",
-    )
+    public_head = _copy_tree(paths.public_base, destination=tmp_path / "public-head")
     created = public_head / "pkg/generated"
     created.mkdir()
     (created / "one.py").write_text("ONE = 1\n", encoding="utf-8")
     (created / "two.py").write_text("TWO = 2\n", encoding="utf-8")
-    destination = _copy_tree(
-        paths.source_base,
-        destination=tmp_path / "destination",
-    )
+    destination = _copy_tree(paths.source_base, destination=tmp_path / "destination")
 
     def fail_check(self: ChangeRequestImporter) -> None:
         del self
@@ -2831,9 +2782,7 @@ def test_import_reformats_with_whole_tree_ruff_format_path(tmp_path: Path):
 
 
 @pytest.mark.cli_python_subprocess
-def test_merge_import_carries_a_public_line_the_source_namespace_wraps(
-    tmp_path: Path,
-):
+def test_merge_import_carries_a_public_line_the_source_namespace_wraps(tmp_path: Path):
     """A public line that fits, but not under the longer source name, still imports.
 
     The import re-runs ruff on the reversed source, which wraps the line and adds a
@@ -3174,9 +3123,7 @@ def test_import_reinserts_stripped_block_from_source(tmp_path: Path):
     )
 
 
-def test_import_reinserts_a_block_and_its_line_strip_sharing_a_marker(
-    tmp_path: Path,
-):
+def test_import_reinserts_a_block_and_its_line_strip_sharing_a_marker(tmp_path: Path):
     """A line strip whose marker prefixes a block strip's never re-inserts the block.
 
     ``.pre-commit-config.yaml`` strips ``# copybarista:internal:start`` blocks,
@@ -3397,9 +3344,7 @@ def _run_internal_lines_import(
     return destination / "internal/demo/pkg/m.py"
 
 
-def test_merge_import_reconciles_collapse_with_surviving_neighbor(
-    tmp_path: Path,
-):
+def test_merge_import_reconciles_collapse_with_surviving_neighbor(tmp_path: Path):
     """A collapse merges when a kept neighbor line still ALIGNS to the public text.
 
     Source has a multi-line tuple whose entries carry ``# copybarista:internal``
@@ -4412,10 +4357,7 @@ def test_reverse_replace_honors_regex_groups_and_module_mode() -> None:
     )
 
     assert (
-        _reverse_replace(
-            transform=regex,
-            text="public.x public.1",
-        )
+        _reverse_replace(transform=regex, text="public.x public.1")
         == "internal.x public.1"
     )
     assert _reverse_replace(
@@ -4427,10 +4369,7 @@ def test_reverse_replace_honors_regex_groups_and_module_mode() -> None:
 @pytest.mark.parametrize(
     ("edited_body", "expected"),
     [
-        (
-            '    "RenamedCLI",\n',
-            '    # "RenamedCLI",  # copybarista:external\n',
-        ),
+        ('    "RenamedCLI",\n', '    # "RenamedCLI",  # copybarista:external\n'),
         (
             '    "FirstCLI",\n    "SecondCLI",\n',
             (
@@ -4861,10 +4800,7 @@ def test_merge_import_reconciles_public_rewrite_of_stripped_region_context(
         encoding="utf-8",
     )
     # Public base = the source's real export (internal line stripped).
-    stripped = strip_source_text(
-        source_module,
-        load_config(config).transforms[0],
-    )
+    stripped = strip_source_text(source_module, load_config(config).transforms[0])
     public_base = tmp_path / "public-base"
     (public_base / "pkg").mkdir(parents=True)
     (public_base / "pkg/m.py").write_text(stripped, encoding="utf-8")
@@ -5468,9 +5404,7 @@ def _numbered_module(*, first: str | None = None, last: str | None = None) -> st
     return "\n".join(lines) + "\n"
 
 
-def test_merge_import_replaces_symlink_target_without_writing_through(
-    tmp_path: Path,
-):
+def test_merge_import_replaces_symlink_target_without_writing_through(tmp_path: Path):
     """A drifted symlink at the destination is replaced, not written through.
 
     Strict import deletes a symlink target before writing; the merge path must
@@ -5567,9 +5501,7 @@ def test_merge_import_type_change_matches_strict(tmp_path: Path):
     assert x.read_text(encoding="utf-8") == "now a regular file\n"
 
 
-def test_merge_import_regex_groups_reverse_only_rewrites_module_tokens(
-    tmp_path: Path,
-):
+def test_merge_import_regex_groups_reverse_only_rewrites_module_tokens(tmp_path: Path):
     """A ``regex_groups`` reverse rewrites module tokens, never lookalikes.
 
     The reverse of ``widget`` -> ``acme.internal.widget`` must rewrite the real
@@ -5618,9 +5550,7 @@ def test_merge_import_regex_groups_reverse_only_rewrites_module_tokens(
     )
 
 
-def test_import_overlapping_namespace_transforms_do_not_double_prefix(
-    tmp_path: Path,
-):
+def test_import_overlapping_namespace_transforms_do_not_double_prefix(tmp_path: Path):
     """Reversing a dotted + bare namespace pair never doubles the source prefix.
 
     Mirrors the wesearch config: a dotted ``loop.pkg.${s}`` <-> ``pkg.${s}`` rule
@@ -5713,13 +5643,7 @@ def test_import_overlapping_namespace_transforms_do_not_double_prefix(
 
 
 class _FixturePaths:
-    def __init__(
-        self,
-        *,
-        config: Path,
-        public_base: Path,
-        source_base: Path,
-    ) -> None:
+    def __init__(self, *, config: Path, public_base: Path, source_base: Path) -> None:
         self.config = config
         self.public_base = public_base
         self.source_base = source_base
@@ -6312,9 +6236,7 @@ def _unmapped_fixture(tmp_path: Path) -> _FixturePaths:
     )
 
 
-def test_source_path_maps_prefixed_path_and_leaves_unmapped_as_identity(
-    tmp_path: Path,
-):
+def test_source_path_maps_prefixed_path_and_leaves_unmapped_as_identity(tmp_path: Path):
     """An unmapped public path resolves to its identical path, never raising.
 
     Mirrors Copybara's ``CopyOrMove``: a path matching no relocation is untouched
@@ -6742,10 +6664,7 @@ def test_tree_snapshot_skips_a_copybarista_metadata_file(tmp_path: Path):
     [
         ({"include": ["**"]}, ".git/config", "modified", "excluded or unmapped"),
         (
-            {
-                "include": ["**"],
-                "pyproject": {"delta": ".export/pyproject.delta.toml"},
-            },
+            {"include": ["**"], "pyproject": {"delta": ".export/pyproject.delta.toml"}},
             "pyproject.toml",
             "deleted",
             r"rendered from \.export/pyproject\.delta\.toml and cannot be deleted",
@@ -6812,98 +6731,6 @@ def test_reformat_reruns_ruff_on_the_reversed_file(
         ),
         (["-m", "ruff", "format", "--no-cache", "src/m.py"], importer.destination),
     ]
-
-
-@pytest.mark.parametrize("in_place", [False, True], ids=["copy", "in-place"])
-def test_formatted_collapses_trailing_commas_where_ruff_formats(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    in_place: bool,
-):
-    """Only a ``ruff_format`` path is re-run, with every magic trailing comma off."""
-    calls: list[tuple[list[str], Path | None]] = []
-    formatted: list[tuple[str, ...]] = []
-
-    class _Runner:
-        def run(self, argv: list[str], *, cwd: Path | None) -> None:
-            calls.append((argv[1:], cwd))
-
-    def apply(root: Path, transforms: tuple[Transform, ...]) -> tuple[()]:
-        formatted.append(tuple(t.id for t in transforms))
-        assert (root / "m.py").read_text(encoding="utf-8") == "V = 1\n"
-        return ()
-
-    monkeypatch.setattr(import_request, "CommandRunner", _Runner)
-    monkeypatch.setattr(import_request, "apply_transforms", apply)
-    importer = _importer(
-        tmp_path,
-        transforms=(
-            Transform(id="b", type="biome_format", path="web"),
-            _rule("a", "b"),
-            Transform(id="rf", type="ruff_format", path="pkg"),
-        ),
-    )
-    (importer.public_head / "m.py").write_text("V = 1\n", encoding="utf-8")
-    tree = importer.public_head if in_place else tmp_path / "formatted"
-
-    snapshot = importer._formatted(importer.public_head, destination=tree)
-
-    assert formatted == [("b", "rf")]
-    assert calls == [
-        (
-            [
-                "-m",
-                "ruff",
-                "format",
-                "--no-cache",
-                "--config",
-                "format.skip-magic-trailing-comma = true",
-                "pkg",
-            ],
-            tree,
-        ),
-    ]
-    assert snapshot.entries == {"m.py": _file(b"V = 1\n")}
-
-
-def test_carry_check_reads_the_export_with_trailing_commas_collapsed(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """A source line ruff wrapped still carries the one-line public edit."""
-
-    class _Collapse:
-        def run(self, argv: list[str], *, cwd: Path) -> None:
-            assert "format.skip-magic-trailing-comma = true" in argv
-            for path in sorted((cwd / argv[-1]).rglob("*.py")):
-                text = path.read_text(encoding="utf-8")
-                path.write_text(text.replace("f(\n    a,\n)", "f(a)"), encoding="utf-8")
-
-    def export(*, source_ref: Path, destination: Path, **_: object) -> None:
-        shutil.copytree(source_ref, destination, dirs_exist_ok=True)
-
-    def skip(*_: object) -> tuple[()]:
-        return ()
-
-    monkeypatch.setattr(import_request, "CommandRunner", _Collapse)
-    monkeypatch.setattr(import_request, "apply_transforms", skip)
-    monkeypatch.setattr(import_request, "export_folder", export)
-    importer = _importer(
-        tmp_path,
-        transforms=(Transform(id="rf", type="ruff_format", path="."),),
-        merge_import=True,
-    )
-    (importer.public_base / "m.py").write_text("V = 1\n", encoding="utf-8")
-    (importer.public_head / "m.py").write_text("V = 1\nW = f(a)\n", encoding="utf-8")
-    (importer.destination / "m.py").write_text(
-        "V = 1\nW = f(\n    a,\n)\n",
-        encoding="utf-8",
-    )
-
-    importer._check_carries_public_changes(
-        (ImportChange(public="m.py", source="m.py", action="modified"),),
-    )
 
 
 @pytest.mark.parametrize(
@@ -7642,9 +7469,7 @@ def test_validated_target_refuses_a_symlink_loop(
         import_request._validated_target(destination=tmp_path, relative_path="loop")
 
 
-def _rmtree_that_fails_unless_ignoring_errors(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _rmtree_that_fails_unless_ignoring_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make ``shutil.rmtree`` delete, then raise for a caller that keeps its errors."""
     rmtree = shutil.rmtree
 
@@ -7762,9 +7587,7 @@ def test_rollback_restores_a_replaced_symlink_as_a_link(tmp_path: Path) -> None:
     assert (tmp_path / "link").readlink() == Path("missing.txt")
 
 
-def test_restore_originals_recreates_a_missing_parent_directory(
-    tmp_path: Path,
-) -> None:
+def test_restore_originals_recreates_a_missing_parent_directory(tmp_path: Path) -> None:
     backup = tmp_path / "backup.txt"
     backup.write_text("kept\n", encoding="utf-8")
     original = import_request._OriginalPath(path=tmp_path / "x/y/f.txt", backup=backup)
@@ -8699,10 +8522,7 @@ def test_check_injective_reverses_checks_the_rules_the_workflow_globstar_matches
     tmp_path: Path,
 ) -> None:
     importer = _importer(tmp_path, transforms=(_rule("a.b.pub", "pub", "**/*.py"),))
-    narrow = replace(
-        importer,
-        config=replace(importer.config, globstar="one_or_more"),
-    )
+    narrow = replace(importer, config=replace(importer.config, globstar="one_or_more"))
     importer = replace(
         importer,
         config=replace(importer.config, globstar="zero_or_more"),
