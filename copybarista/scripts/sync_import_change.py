@@ -882,6 +882,27 @@ def _export_public_tree(
         # to `--all-files`; the commit gives HEAD to tests that record their
         # checkout's commit (craftax ghosts' build provenance), as a real checkout
         # has one. The tree is discarded after.
+        commit = [
+            "git",
+            "-c",
+            f"user.name={request.sync_user_name}",
+            "-c",
+            f"user.email={request.sync_user_email}",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+        ]
+        _run(["git", "init", "--quiet", "--initial-branch=main"], cwd=tree)
+        # `uv lock` builds the package's metadata, and a version read from git
+        # tags (hatch-vcs) fails outside a repository with a commit.
+        _run(
+            [
+                *commit,
+                "Copybarista validation base",  # pragma: no mutate[diagnostic-text] -- Nothing reads the message.
+            ],
+            cwd=tree,
+        )
         if request.refresh_public_lockfile:
             # Seeded from the source lock, as the export's relock is
             # (``sync_export_pr._refresh_public_lockfile``), so both validate the same pins.
@@ -892,20 +913,11 @@ def _export_public_tree(
                 ["uv", "lock", *_git_branch_upgrades(tree / "pyproject.toml")],
                 cwd=tree,
             )
-        _run(["git", "init", "--quiet", "--initial-branch=main"], cwd=tree)
         _run(["git", "add", "--all"], cwd=tree)
         _run(
             [
-                "git",
-                "-c",
-                f"user.name={request.sync_user_name}",
-                "-c",
-                f"user.email={request.sync_user_email}",
-                "commit",
-                "--quiet",
-                "--allow-empty",
-                "-m",
-                "Copybarista validation snapshot",
+                *commit,
+                "Copybarista validation snapshot",  # pragma: no mutate[diagnostic-text] -- Nothing reads the message.
             ],
             cwd=tree,
         )

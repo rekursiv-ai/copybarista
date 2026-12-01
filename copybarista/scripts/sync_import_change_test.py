@@ -1963,6 +1963,96 @@ def test_export_public_tree_relocks_branch_dependencies_before_git_add(
     assert calls.index(lock) < calls.index(["git", "add", "--all"])
 
 
+def test_export_public_tree_relocks_inside_a_committed_repository(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A package versioned from git tags builds only inside a repository.
+
+    ``uv lock`` builds the package's metadata, and hatch-vcs asks git for the
+    version, so relocking a plain directory failed every priml import.
+    """
+    runner_temp = tmp_path / "runner"
+    tree = runner_temp / "copybarista-validation-tree"
+    (tmp_path / "target").mkdir()
+    (tmp_path / "target" / "uv.lock").write_text("source pins\n", encoding="utf-8")
+    calls: list[list[str]] = []
+    read: list[str] = []
+
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        calls.append(argv)
+        if argv[-3:-1] == ["--folder-dir", str(tree)]:
+            tree.mkdir(parents=True)
+            (tree / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 0)
+
+    def upgrades(pyproject: Path) -> list[str]:
+        read.append(pyproject.name)
+        return []
+
+    copy = shutil.copy2
+
+    def copy_seed(source: Path, destination: Path) -> object:
+        read.append(source.name)
+        return copy(source, destination)
+
+    monkeypatch.setattr(sync_import_change, "_run", fake_run)
+    monkeypatch.setattr(sync_import_change, "_git_branch_upgrades", upgrades)
+    monkeypatch.setattr(shutil, "copy2", copy_seed)
+    request = replace(
+        _import_request(target_dir=tmp_path / "target"),
+        refresh_public_lockfile=True,
+    )
+
+    sync_import_change._export_public_tree(
+        request=request,
+        project=tmp_path / "target" / "package",
+        runner_temp=runner_temp,
+        requirements=tmp_path / "copybarista-requirements.txt",
+    )
+
+    # Exact names, which a case-insensitive filesystem would not tell apart.
+    assert read == ["uv.lock", "pyproject.toml"]
+    assert sorted(path.name for path in tree.iterdir()) == ["pyproject.toml", "uv.lock"]
+    commits = [index for index, argv in enumerate(calls) if "commit" in argv]
+    assert (
+        calls.index(["git", "init", "--quiet", "--initial-branch=main"])
+        < commits[0]
+        < calls.index(["uv", "lock"])
+        < calls.index(["git", "add", "--all"])
+        < commits[-1]
+    )
+
+
+def test_a_failed_export_reports_its_own_error_not_the_cleanup_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner_temp = tmp_path / "runner"
+    tree = runner_temp / "copybarista-validation-tree"
+    locked = tree / "locked"
+
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        if argv[:2] == ["git", "init"]:
+            raise RuntimeError("git init failed")
+        locked.mkdir(parents=True)
+        (locked / "kept").write_text("", encoding="utf-8")
+        locked.chmod(0o500)
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(sync_import_change, "_run", fake_run)
+    try:
+        with pytest.raises(RuntimeError, match="git init failed"):
+            sync_import_change._export_public_tree(
+                request=_import_request(target_dir=tmp_path / "target"),
+                project=tmp_path / "target" / "package",
+                runner_temp=runner_temp,
+                requirements=tmp_path / "copybarista-requirements.txt",
+            )
+    finally:
+        locked.chmod(0o700)
+
+
 def test_export_copybarista_requirements_exports_group_from_lock(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2705,9 +2795,9 @@ def test_export_public_tree_initializes_git_repo(
     )
 
     git_calls = [c for c in calls if c[:1] == ["git"]]
-    assert [c[1] for c in git_calls[:2]] == ["init", "add"], calls
-    assert git_calls[2][-5:-2] == ["commit", "--quiet", "--allow-empty"], calls
-    assert len(git_calls) == 3, calls
+    verbs = ["commit" if "commit" in c else c[1] for c in git_calls]
+    assert verbs == ["init", "commit", "add", "commit"], calls
+    assert git_calls[3][-5:-2] == ["commit", "--quiet", "--allow-empty"], calls
     # Ordering matters: the repo must exist before any validation command runs,
     # and `_validate_target` runs them immediately after this returns.
     assert calls.index(git_calls[0]) > 0, "export must precede git init"
@@ -2748,8 +2838,8 @@ def test_export_public_tree_gives_validation_a_head_commit(
 
     head = git.run(["git", "rev-parse", "HEAD"], cwd=tree, check=False)
     assert head.returncode == 0, head.stderr
-    (commit,) = git.repos[tree.resolve()].refs["refs/heads/main"]
-    assert commit.email == "copybarista@example.com"
+    _base, snapshot = git.repos[tree.resolve()].refs["refs/heads/main"]
+    assert snapshot.email == "copybarista@example.com"
     assert git.repos[tree.resolve()].files == {"README.md": "Exported.\n"}
 
 
