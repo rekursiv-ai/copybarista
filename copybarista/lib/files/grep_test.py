@@ -12,6 +12,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import threading
 
 import pytest
@@ -123,9 +124,11 @@ class _Runs:
 
 def _batch_paths(root: Path) -> list[Path]:
     """Cross the real argv limit with fewer files, using long parent paths."""
-    directory = root.joinpath(*("d" * 200 for _ in range(10)))
+    # Four levels, not more: macOS refuses a path past 1,024 bytes (PATH_MAX),
+    # and its temporary directory alone takes over 100 of them.
+    directory = root.joinpath(*("d" * 200 for _ in range(4)))
     directory.mkdir(parents=True)
-    names = [directory / f"{i:04}.txt" for i in range(100)]
+    names = [directory / f"{i:04}.txt" for i in range(250)]
     assert len(" ".join(map(str, names))) > 2 * ARGV_CHARS
     return names
 
@@ -1709,6 +1712,10 @@ def test_runs_started_ahead_are_killed_when_the_caller_stops(
     assert all(process.poll() is not None for process in started)
 
 
+@pytest.mark.skipif(
+    sys.platform == "darwin",
+    reason="APFS refuses a file name that is not UTF-8 (EILSEQ).",
+)
 @pytest.mark.parametrize("rg", [True], ids=["rg"])
 @pytest.mark.parametrize(
     ("mode", "row"),
@@ -1722,6 +1729,26 @@ def test_a_name_that_is_not_utf8_comes_back_with_replacements(
     (tmp_path / os.fsdecode(b"\xff.txt")).write_text("hit\n")
     query = Query(pattern="hit", output_mode=mode)
     assert grep(tmp_path, query) == [row.format(f=f"{tmp_path}/\ufffd.txt")]
+
+
+@pytest.mark.parametrize(
+    ("mode", "line", "text"),
+    [
+        ("files_with_matches", b"\xff.txt", "\ufffd.txt"),
+        ("files_without_match", b"\xff.txt", "\ufffd.txt"),
+        ("count", b"\xff.txt:1", "\ufffd.txt:1"),
+    ],
+)
+def test_a_printed_name_that_is_not_utf8_reads_with_replacements(
+    mode: OutputMode,
+    line: bytes,
+    text: str,
+) -> None:
+    """Ripgrep's lines alone, so this runs where no such name can exist (APFS)."""
+    query = Query(pattern="hit", output_mode=mode)
+    assert list(files_grep._rows([line], query=query)) == [
+        Row(text=text, file="\ufffd.txt"),
+    ]
 
 
 @pytest.mark.parametrize("rg", [True], ids=["rg"])
