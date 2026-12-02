@@ -454,15 +454,14 @@ def biome_format(
         )
 
 
-def _ruff_commands(path: str) -> list[list[str]]:
-    """Return the formatter runs one ``ruff_format`` of ``path`` makes."""
+def _ruff_format(root: Path, *, path: str, target: Path, runner: CommandRunner) -> None:
+    """Format ``path`` in ``root`` until COM812 fixes and formatting change nothing."""
     ruff = [sys.executable, "-m", "ruff"]
-    # Formatting exposes compact multiline brackets; COM812 then explodes them.
-    return [
-        # The first pass ignores the magic trailing comma, so the wrapping that
-        # ships depends only on tokens and width. A source name longer than the
-        # public one wraps a line on import, and its trailing comma would
-        # otherwise keep that line wrapped in every later export.
+    # The first pass ignores the magic trailing comma, so the wrapping that
+    # ships depends only on tokens and width. A source name longer than the
+    # public one wraps a line on import, and its trailing comma would
+    # otherwise keep that line wrapped in every later export.
+    runner.run(
         [
             *ruff,
             "format",
@@ -471,18 +470,43 @@ def _ruff_commands(path: str) -> list[list[str]]:
             "format.skip-magic-trailing-comma = true",
             path,
         ],
-        [
-            *ruff,
-            "check",
-            "--fix",
-            "--extend-select",
-            "COM812",
-            "--exit-zero",
-            "--no-cache",
-            path,
-        ],
-        [*ruff, "format", "--no-cache", path],
-    ]
+        cwd=root,
+    )
+    # Formatting exposes compact multiline brackets; COM812 then explodes them. A
+    # comma it adds can take its line past the width, and formatting then wraps the
+    # line inside the bracket with no comma: a public checkout's ``ruff check``
+    # rejects that line, so the pair repeats until a round changes nothing.
+    rounds = 0
+    while True:
+        before = _snapshot_regular_files(root=root, target=target)
+        runner.run(
+            [
+                *ruff,
+                "check",
+                "--fix",
+                "--extend-select",
+                "COM812",
+                "--exit-zero",
+                "--no-cache",
+                path,
+            ],
+            cwd=root,
+        )
+        runner.run([*ruff, "format", "--no-cache", path], cwd=root)
+        after = _snapshot_regular_files(root=root, target=target)
+        if after == before:
+            return
+        rounds += 1
+        if rounds == 4:
+            changing = [
+                rel
+                for rel in _sorted_by_segments({*before, *after})
+                if before.get(rel) != after.get(rel)
+            ]
+            raise ExportError(
+                f"COM812 fixes and formatting still changed {', '.join(changing)} "
+                f"after {rounds} rounds",
+            )
 
 
 def _format(
@@ -503,8 +527,7 @@ def _format(
         if transform.type == "biome_format":
             biome_format(root, path=transform.path, runner=runner)
         else:
-            for argv in _ruff_commands(transform.path):
-                runner.run(argv, cwd=root)
+            _ruff_format(root, path=transform.path, target=target, runner=runner)
     except ExportError as err:
         raise TransformError(
             f"Transformation '{transform.id}' {transform.type} failed: {err}",
