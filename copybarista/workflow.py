@@ -3,12 +3,13 @@
 The runner resolves the configured source root, copies the selected files into
 an isolated staging directory, applies text transforms, and returns both the
 staged tree and manifest data. Destination publishers consume this output
-without re-reading the source checkout.
+without re-reading the source checkout. In a git checkout only the files git
+would commit are selectable, so a local export matches one from a clean clone.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 
@@ -18,6 +19,7 @@ import time
 
 from treekle import ReadError
 
+from copybarista.commands import CommandRunner, resolve_executable
 from copybarista.config import FileMove, FileWrite, WorkflowConfig
 from copybarista.delta_render import DeltaError
 from copybarista.errors import ExportError
@@ -64,6 +66,8 @@ class WorkflowRunner:
 
     source_ref: Path
 
+    commands: CommandRunner = field(default_factory=CommandRunner)
+
     def stage(
         self,
         staging: Path,
@@ -89,9 +93,11 @@ class WorkflowRunner:
         if not source_root.is_dir():
             raise ExportError(f"Source root does not exist: {source_root}")
         staging.mkdir(parents=True, exist_ok=True)
+        versioned = _versioned_files(source_ref, commands=self.commands)
         entries = [
             *_copy_selected(
                 source_root=source_root,
+                versioned=versioned,
                 staging=staging,
                 matcher=GlobSet(
                     include=self.config.files.include,
@@ -108,6 +114,7 @@ class WorkflowRunner:
             entries.extend(
                 _copy_additional(
                     source_ref=source_ref,
+                    versioned=versioned,
                     staging=staging,
                     source=file_copy.source,
                     destination=file_copy.destination,
@@ -216,9 +223,40 @@ def _relocate_path(path: str, *, source: str, destination: str) -> str:
     return path
 
 
+# A git checkout's working tree also holds what git ignores: build output, caches,
+# installed gems. A clean clone, which the export CI runs from, has none of it, so a
+# local export shipped files the published one never could, and failed its leak check.
+def _versioned_files(
+    source_ref: Path,
+    *,
+    commands: CommandRunner,
+) -> frozenset[Path] | None:
+    """Return the files git would commit under ``source_ref``; None outside git."""
+    if not (
+        source_ref
+        / ".git"  # pragma: no mutate[case-insensitive] -- macOS cannot tell .GIT apart.
+    ).exists():
+        return None
+    # ``--cached`` keeps a tracked file an ignore rule also matches, as a clone has it.
+    listed = commands.run(
+        [
+            resolve_executable("git"),
+            "-C",
+            str(source_ref),
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+    )
+    return frozenset(source_ref / name for name in listed.stdout.split("\0") if name)
+
+
 def _copy_selected(
     source_root: Path,
     *,
+    versioned: frozenset[Path] | None,
     staging: Path,
     matcher: GlobSet,
     prefixer: MoveSequence,
@@ -227,13 +265,15 @@ def _copy_selected(
     record_phase: PhaseRecorder | None = None,
     phase_prefix: str = "",
 ) -> tuple[_StagedFile, ...]:
-    """Copy matching source files, except ``withheld``, into staging."""
+    """Copy matching ``versioned`` source files, except ``withheld``, into staging."""
     started = time.perf_counter()
     copy_sec = 0.0
     entries: list[_StagedFile] = []
     for path in sorted(source_root.rglob("*")):
         rel = path.relative_to(source_root).as_posix()
         if not matcher.matches(rel):
+            continue
+        if versioned is not None and path not in versioned:
             continue
         if _source_path(source_prefix=source_prefix, rel=rel) == withheld:
             continue
@@ -267,6 +307,7 @@ def _copy_selected(
 def _copy_additional(
     *,
     source_ref: Path,
+    versioned: frozenset[Path] | None,
     staging: Path,
     source: str,
     destination: str,
@@ -281,6 +322,8 @@ def _copy_additional(
     if not source_path.exists():
         raise ExportError(f"Copied source does not exist: {source}")
     if source_path.is_file() or source_path.is_symlink():
+        if versioned is not None and source_path not in versioned:
+            raise ExportError(f"Copied source is ignored by git: {source}")
         if matcher.matches(source_path.name) and PurePosixPath(source) != PurePosixPath(
             withheld,
         ):
@@ -296,6 +339,7 @@ def _copy_additional(
         return ()
     return _copy_selected(
         source_root=source_path,
+        versioned=versioned,
         staging=staging,
         matcher=matcher,
         prefixer=MoveSequence(moves=(FileMove(path="", destination=destination),)),
