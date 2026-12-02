@@ -554,9 +554,10 @@ def test_a_pyproject_change_is_carried_by_key(
 class _Ruff:
     """Ruff as a process that rewrites the spans it was scripted for.
 
-    ``format`` rewrites each scripted span in every ``.py`` file under its path;
-    ``check --fix`` changes nothing. What the merge decides is the subject, not
-    what Ruff prints, which ``transforms_test`` checks against the real one.
+    ``format`` rewrites each scripted span in every ``.py`` file under its path,
+    and, as Ruff does, leaves a file it would not change unwritten; ``check --fix``
+    changes nothing. What the merge decides is the subject, not what Ruff prints,
+    which ``transforms_test`` checks against the real one.
     """
 
     formatted: dict[str, str] = {}  # noqa: RUF012 -- each test sets its own.
@@ -567,10 +568,11 @@ class _Ruff:
             return
         target = cwd / argv[-1]
         for path in [target] if target.is_file() else sorted(target.rglob("*.py")):
-            text = path.read_text(encoding="utf-8")
+            original = text = path.read_text(encoding="utf-8")
             for span, formatted in self.formatted.items():
                 text = text.replace(span, formatted)
-            path.write_text(text, encoding="utf-8")
+            if text != original:
+                path.write_text(text, encoding="utf-8")
 
 
 def test_merge_import_accepts_a_public_change_the_export_reformats(

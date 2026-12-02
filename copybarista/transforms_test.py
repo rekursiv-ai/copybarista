@@ -1478,7 +1478,10 @@ def test_uncomment_optional_allows_no_matches(tmp_path: Path):
 
 
 class _Rewriter:
-    """Stands in for ruff: its ``format`` call rewrites one file in place."""
+    """Stands in for ruff: its ``format`` call rewrites one file in place.
+
+    As ruff does, it leaves a file it would not change unwritten.
+    """
 
     def __init__(self, *, path: Path, text: str, keep_mtime: bool) -> None:
         self._path = path
@@ -1486,7 +1489,7 @@ class _Rewriter:
         self._keep_mtime = keep_mtime
 
     def run(self, argv: list[str], **_: object) -> object:
-        if "format" in argv:
+        if "format" in argv and self._path.read_text(encoding="utf-8") != self._text:
             mtime_ns = self._path.stat().st_mtime_ns
             self._path.write_text(self._text, encoding="utf-8")
             if self._keep_mtime:
@@ -1889,7 +1892,7 @@ def test_ruff_format_of_one_file_reports_it_when_ruff_changes_it(
 
     class FormattingRunner:
         def run(self, argv: list[str], **_: object) -> object:
-            if argv[3] == "format":
+            if argv[3] == "format" and module.read_text(encoding="utf-8") != "x = 1\n":
                 module.write_text("x = 1\n", encoding="utf-8")
             return object()
 
@@ -1901,6 +1904,43 @@ def test_ruff_format_of_one_file_reports_it_when_ruff_changes_it(
     )
 
     assert [entry.destination for entry in result.files] == ["module.py"]
+
+
+def test_ruff_format_that_never_settles_names_the_files_it_still_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A round that still changes files at the cap fails; it never ships unsettled."""
+    calls: list[list[str]] = []
+    growing = (tmp_path / "module.py", tmp_path / "other.py")
+    for path in (*growing, tmp_path / "settled.py"):
+        path.write_text("x = 1\n", encoding="utf-8")
+
+    class GrowingRunner:
+        def run(self, argv: list[str], **_: object) -> object:
+            calls.append(argv)
+            if argv[3] == "check":
+                for path in growing:
+                    path.write_text(
+                        path.read_text(encoding="utf-8") + "x = 1\n",
+                        encoding="utf-8",
+                    )
+            return object()
+
+    monkeypatch.setattr(transforms, "CommandRunner", GrowingRunner)
+
+    with pytest.raises(
+        TransformError,
+        match=(
+            r"^Transformation 'ruff' ruff_format failed: COM812 fixes and formatting "
+            r"still changed module\.py, other\.py after 4 rounds$"
+        ),
+    ):
+        apply_transforms(
+            tmp_path,
+            (Transform(id="ruff", type="ruff_format", path="."),),
+        )
+    assert [argv[3] for argv in calls] == ["format", *["check", "format"] * 4]
 
 
 def test_strip_block_if_else_uncomments_each_comment_form(tmp_path: Path):
@@ -2564,6 +2604,46 @@ def test_real_ruff_export_wraps_by_width_not_by_trailing_comma(tmp_path: Path) -
         capture_output=True,
     )
     assert check.returncode == 0, check.stdout
+
+
+def test_real_ruff_export_is_a_fixed_point_of_the_trailing_comma_rule(
+    tmp_path: Path,
+) -> None:
+    """A comma COM812 adds can push its line past the width, and ruff wraps it again.
+
+    Wrapped inside, the bracket that line opens needs a comma of its own; a public
+    checkout's ``ruff check`` rejected each line the export left without one.
+    """
+    source = (
+        "def f() -> None:\n"
+        "    def g() -> None:\n"
+        "        stored = _Stored(\n"
+        "            parts={\n"
+        '                0: (f"{uuid4().hex}.jsonl", "sagent", [_model(_PLAN), _model(_SOL)]),\n'
+        "            },\n"
+        "        )\n"
+    )
+    (tmp_path / "m.py").write_text(source, encoding="utf-8")
+
+    apply_transforms(tmp_path, (Transform(id="ruff", type="ruff_format", path="."),))
+
+    assert (tmp_path / "m.py").read_text(encoding="utf-8") == source
+    lint = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            "--select",
+            "COM812",
+            "--no-cache",
+            ".",
+        ],
+        cwd=tmp_path,
+        check=False,
+        capture_output=True,
+    )
+    assert lint.returncode == 0, lint.stdout
 
 
 @pytest.mark.parametrize("target", ["pkg", "pkg/deep/m.py"])
