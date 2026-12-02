@@ -728,7 +728,14 @@ def export_workflow(settings: SyncSettings, *, inputs: tuple[str, ...]) -> str:
             *(path for path in settings.export_watch_paths if not path.startswith("#")),
         ),
     )
-    unwatched = [path for path in dict.fromkeys(inputs) if not watched.matches(path)]
+    # The export runs copybarista from this checkout, so a change to any of it can
+    # change every package's export; watched, it re-exports each package that day
+    # rather than at the package's next push, after its public CI has gone stale.
+    unwatched = [
+        path
+        for path in dict.fromkeys((*inputs, f"{settings.copybarista_project_path}/**"))
+        if not watched.matches(path)
+    ]
     pr_replay_flags = _shell_args(_pr_replay_args(settings), indent="            ")
     release_check_arg = (
         f"            --release-check-script {_sh(settings.release_check_script)} \\\n"
@@ -768,12 +775,6 @@ def export_workflow(settings: SyncSettings, *, inputs: tuple[str, ...]) -> str:
             ),
             "SOURCE_ROOT_PATH": _yaml_str(f"{settings.source_root}/**"),
             "EXPORT_WATCH_PATHS": export_watch_paths,
-            "EXPORT_SCRIPT_PATH": _yaml_str(
-                f"{settings.copybarista_project_path}/scripts/sync_export_pr.py",
-            ),
-            "IMPORT_SCRIPT_PATH": _yaml_str(
-                f"{settings.copybarista_project_path}/scripts/sync_import_change.py",
-            ),
             "PUBLIC_REPO": _yaml_str(settings.public_repo),
             "EXPORT_BRANCH": _yaml_str(f"{settings.export_prefix}main"),
             "SYNC_LABEL": _yaml_str(settings.sync_label),
