@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, cast, override
 from unittest.mock import Mock
 
 import re
+import shutil
 
 import pytest
 
 from copybarista import workflow
+from copybarista.commands import CommandResult, CommandRunner
 from copybarista.config import (
     FileCopy,
     FileMove,
@@ -546,6 +548,7 @@ def test_copy_selection_continues_after_a_withheld_file(tmp_path: Path) -> None:
 
     entries = _copy_selected(
         source,
+        versioned=None,
         staging=staging,
         matcher=GlobSet(include=("**",)),
         prefixer=MoveSequence(moves=()),
@@ -738,6 +741,134 @@ def test_workflow_runner_reports_how_long_each_phase_took(tmp_path: Path):
         "final_manifest",
     }
     assert all(elapsed_sec >= 0 for _, elapsed_sec in phases)
+
+
+def test_workflow_runner_selects_only_files_git_would_commit(tmp_path: Path):
+    source_ref = tmp_path / "repo"
+    (source_ref / ".git").mkdir(parents=True)
+    for name in (
+        "project/index.md",
+        "project/_site/feed.xml",
+        "shared/a.py",
+        "shared/build/a.py",
+    ):
+        (source_ref / name).parent.mkdir(parents=True, exist_ok=True)
+        (source_ref / name).write_text("x\n", encoding="utf-8")
+    commands = _ListedFiles(listed=("project/index.md", "shared/a.py"))
+
+    staged = WorkflowRunner(
+        config=_config(copies=(FileCopy(source="shared", destination="lib"),)),
+        source_ref=source_ref,
+        commands=commands,
+    ).stage(tmp_path / "stage")
+
+    assert [entry.destination for entry in staged.files] == ["index.md", "lib/a.py"]
+    assert commands.calls == [
+        [
+            shutil.which("git") or "git",
+            "-C",
+            str(source_ref.resolve()),
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+    ]
+
+
+def test_workflow_runner_rejects_a_file_copy_git_ignores(tmp_path: Path):
+    source_ref = tmp_path / "repo"
+    (source_ref / ".git").mkdir(parents=True)
+    (source_ref / "project").mkdir()
+    (source_ref / "shared").mkdir()
+    (source_ref / "shared/notes.txt").write_text("notes\n", encoding="utf-8")
+
+    with pytest.raises(
+        ExportError,
+        match=re.escape("Copied source is ignored by git: shared/notes.txt"),
+    ):
+        WorkflowRunner(
+            config=_config(
+                copies=(FileCopy(source="shared/notes.txt", destination="notes.txt"),),
+            ),
+            source_ref=source_ref,
+            commands=_ListedFiles(listed=()),
+        ).stage(tmp_path / "stage")
+
+
+def test_workflow_runner_asks_git_nothing_outside_a_checkout(tmp_path: Path):
+    source_ref = tmp_path / "repo"
+    (source_ref / "project/_site").mkdir(parents=True)
+    (source_ref / "project/_site/feed.xml").write_text("x\n", encoding="utf-8")
+    commands = _ListedFiles(listed=())
+
+    staged = WorkflowRunner(
+        config=_config(),
+        source_ref=source_ref,
+        commands=commands,
+    ).stage(tmp_path / "stage")
+
+    assert [entry.destination for entry in staged.files] == ["_site/feed.xml"]
+    assert commands.calls == []
+
+
+@pytest.mark.cli_git
+@pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+def test_workflow_runner_ships_tracked_and_new_files_but_not_ignored_ones(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    source_ref = tmp_path / "repo"
+    project = source_ref / "project"
+    (project / "_site").mkdir(parents=True)
+    (project / ".gitignore").write_text("_site/\n", encoding="utf-8")
+    for name in ("tracked.md", "new.md", "_site/feed.xml", "_site/forced.xml"):
+        (project / name).write_text("x\n", encoding="utf-8")
+    git = shutil.which("git")
+    assert git is not None
+    runner = CommandRunner()
+    runner.run([git, "init", "-q", str(source_ref)])
+    runner.run([git, "-C", str(source_ref), "add", "project/tracked.md"])
+    runner.run([git, "-C", str(source_ref), "add", "-f", "project/_site/forced.xml"])
+
+    staged = WorkflowRunner(config=_config(), source_ref=source_ref).stage(
+        tmp_path / "stage",
+    )
+
+    assert [entry.destination for entry in staged.files] == [
+        ".gitignore",
+        "_site/forced.xml",
+        "new.md",
+        "tracked.md",
+    ]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ListedFiles(CommandRunner):
+    """Answer every command as ``git ls-files -z`` listing ``listed``."""
+
+    listed: tuple[str, ...]
+
+    calls: list[list[str]] = field(default_factory=list)
+
+    @override
+    def run(
+        self,
+        argv: list[str],
+        *,
+        check: bool = True,
+        cwd: Path | None = None,
+    ) -> CommandResult:
+        del check, cwd
+        self.calls.append(argv)
+        return CommandResult(
+            returncode=0,
+            stdout="".join(f"{name}\0" for name in self.listed),
+            stderr="",
+        )
 
 
 if __name__ == "__main__":
