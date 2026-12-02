@@ -2558,12 +2558,23 @@ def test_render_template_banner_names_its_template():
     )
 
 
-def test_export_workflow_watches_source_and_sync_helpers():
+def test_export_workflow_watches_source_and_all_of_copybarista():
+    """A change to the exporter re-exports every package, not just its sync scripts."""
     workflow = export_workflow(_settings(), inputs=())
 
-    assert '"packages/configgle/**"' in workflow
-    assert '"tools/copybarista/scripts/sync_export_pr.py"' in workflow
-    assert '"tools/copybarista/scripts/sync_import_change.py"' in workflow
+    assert '      - "packages/configgle/**"' in workflow
+    assert '      - "tools/copybarista/**"' in workflow
+    assert workflow.index('"tools/copybarista/**"') < workflow.index('"!**/*private*"')
+
+
+def test_copybaristas_own_export_workflow_watches_its_source_once():
+    workflow = export_workflow(
+        _settings(source_root="tools/copybarista"),
+        inputs=("tools/copybarista/scripts/sync_export_pr.py",),
+    )
+
+    assert workflow.count('"tools/copybarista/**"') == 1
+    assert "sync_export_pr.py" not in workflow.partition("workflow_dispatch:")[0]
 
 
 def test_export_workflow_watches_every_export_input():
