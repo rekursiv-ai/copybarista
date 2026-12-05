@@ -111,9 +111,19 @@ GITHUB_ACTION_PINS: Final = {
             version="v4",
         ),
         ActionPin(
+            action="docker/metadata-action",
+            sha="dc802804100637a589fabce1cb79ff13a1411302",
+            version="v6.2.0",
+        ),
+        ActionPin(
             action="docker/setup-buildx-action",
             sha="f87e5991a6d7451dcb8d9637bfbc97413f497069",
             version="v4",
+        ),
+        ActionPin(
+            action="docker/setup-qemu-action",
+            sha="99012661954931238ded8c8b007157a8430204e1",
+            version="v4.4.0",
         ),
         ActionPin(
             action="PyO3/maturin-action",
