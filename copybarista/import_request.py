@@ -2456,13 +2456,12 @@ def _toml_leaves(data: bytes) -> dict[tuple[str, ...], object]:
     return leaves
 
 
-# Shells to ``git merge-file``, the diff3 engine Copybara's ``MergeImportTool`` uses.
-# The argument orientation matches Copybara exactly: it runs ``diff3 -m origin baseline
-# destination`` (``CommandLineDiffUtil.merge``), treating the incoming source-of-truth
-# change as the primary (``ours``) side and the local checkout as ``theirs``. Here
-# ``incoming`` is the public head (the SoT change) and ``current`` is the local source,
-# so ``incoming`` is passed first. Conflicting hunks keep both sides wrapped in conflict
-# markers.
+# Copybara's ``MergeImportTool`` runs ``diff3 -m -E origin baseline destination``
+# (``CommandLineDiffUtil.merge``), treating the incoming source-of-truth change as the
+# primary (``ours``) side and the local checkout as ``theirs``. Here ``incoming`` is the
+# public head (the SoT change) and ``current`` is the local source, so ``incoming`` is
+# passed first. ``git merge-file`` stands in for diff3; conflicting hunks keep both
+# sides wrapped in conflict markers, as ``-E`` prints them.
 def _three_way_merge(
     *,
     current: bytes,
@@ -2472,12 +2471,20 @@ def _three_way_merge(
     """Three-way merge ``incoming`` onto ``current`` relative to ``base``."""
     git = shutil.which("git")
     if git is None:
-        raise ImportRequestError("Three-way merge requires git on PATH.")
+        raise ImportRequestError(
+            "Three-way merge requires git on PATH.",  # pragma: no mutate[diagnostic-text] -- Only a person reads it.
+        )
+    # A marker longer than every input line cannot be mistaken for one of them; it is
+    # cut back to diff3's 7 characters, so it starts there.
+    lines = (*incoming.splitlines(), *base.splitlines(), *current.splitlines())
+    marker_size = 1 + max((6, *map(len, lines)))
     with tempfile.TemporaryDirectory(prefix="copybarista-merge-") as tmp:
         root = Path(tmp)
+        # pragma: no mutate[diagnostic-text] start -- The labels -L gives git hide these names.
         incoming_path = root / "incoming"
         base_path = root / "base"
         current_path = root / "current"
+        # pragma: no mutate end
         incoming_path.write_bytes(incoming)
         base_path.write_bytes(base)
         current_path.write_bytes(current)
@@ -2486,13 +2493,15 @@ def _three_way_merge(
                 git,
                 "merge-file",
                 "-p",
-                # --diff3 keeps the base section in conflict hunks, byte-matching
-                # Copybara's plain ``diff3 -m`` output (CommandLineDiffUtil).
+                # --diff3 merges as diff3 does; git's default style also trims and
+                # joins conflict hunks, which diff3 never does. Its base sections,
+                # which ``-E`` omits, are cut by ``_overlap_text``.
                 "--diff3",
+                f"--marker-size={marker_size}",
                 "-L",
                 "public",
                 "-L",
-                "base",
+                "base",  # pragma: no mutate[diagnostic-text] -- ``_overlap_text`` cuts the only line that prints it.
                 "-L",
                 "source",
                 str(incoming_path),
@@ -2500,7 +2509,7 @@ def _three_way_merge(
                 str(current_path),
             ],
             capture_output=True,
-            check=False,
+            check=False,  # pragma: no mutate[truthiness] -- Subprocess reads check only as a truth value.
         )
         # ``git`` merge-file returns the capped conflict count (0-127); a clean merge
         # is 0. Values >=128 signal a fatal error (e.g. a binary file it cannot
@@ -2510,7 +2519,26 @@ def _three_way_merge(
                 f"Three-way merge failed: git merge-file exited "
                 f"{result.returncode}: {result.stderr.decode(errors='replace')}",
             )
-        return result.stdout, result.returncode > 0
+        return (
+            _overlap_text(result.stdout, marker_size=marker_size),
+            result.returncode > 0,
+        )
+
+
+def _overlap_text(merged: bytes, *, marker_size: int) -> bytes:
+    """Return ``git merge-file --diff3`` output as ``diff3 -m -E`` prints it."""
+    kept: list[bytes] = []
+    in_base = False  # pragma: no mutate[truthiness] -- Only its truth is read.
+    for line in merged.splitlines(keepends=True):
+        marker = line[:marker_size]
+        if marker == b"|" * marker_size:
+            in_base = True
+        elif marker in {b"<" * marker_size, b"=" * marker_size, b">" * marker_size}:
+            in_base = False  # pragma: no mutate[truthiness] -- Only its truth is read.
+            kept.append(marker[:7] + line[marker_size:])
+        elif not in_base:
+            kept.append(line)
+    return b"".join(kept)
 
 
 def _read_import_text(*, path: Path, label: str) -> str:
