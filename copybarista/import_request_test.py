@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from subprocess import CompletedProcess
 from typing import TYPE_CHECKING, Literal, cast
 
 import dataclasses
+import functools
 import json
 import shutil
 import stat
@@ -5955,6 +5957,14 @@ def test_merge_import_raises_on_binary_conflict(tmp_path: Path):
         (b"a\nLOCAL\nc\n", b"a\nb\nc\n", b"a\nb\nc\n"),
         # Conflict with surrounding context on both sides.
         (b"x\ny\nLOCAL\nz\nw\n", b"x\ny\nb\nz\nw\n", b"x\ny\nPUB\nz\nw\n"),
+        # Both sides made the same change, and the source drifted elsewhere.
+        (b"a\nSAME\nc\nd\nLOCAL\n", b"a\nb\nc\nd\ne\n", b"a\nSAME\nc\nd\ne\n"),
+        # Conflict whose sides share their first line.
+        (b"a\nX\nY\nc\n", b"a\nb\nc\n", b"a\nX\nZ\nc\n"),
+        # Conflict whose base is a line shaped like the separator.
+        (b"a\nLOCAL\nc\n", b"a\n=======\nc\n", b"a\nPUBLIC\nc\n"),
+        # Conflict whose public side is a line shaped like a base marker.
+        (b"a\nLOCAL\nc\n", b"a\nb\nc\n", b"a\n||||||| base\nc\n"),
     ],
 )
 def test_three_way_merge_byte_matches_diff3(
@@ -5963,14 +5973,15 @@ def test_three_way_merge_byte_matches_diff3(
     incoming: bytes,
     tmp_path: Path,
 ) -> None:
-    """``_three_way_merge`` reproduces ``diff3 -m`` byte-for-byte.
+    """``_three_way_merge`` reproduces ``diff3 -m -E`` byte-for-byte.
 
-    Copybara merges with ``diff3 -m origin baseline destination``
+    Copybara merges with ``diff3 -m -E origin baseline destination``
     (``CommandLineDiffUtil``); this pins our ``git merge-file`` invocation to
-    the identical engine, orientation, labels, and conflict markers. Inputs are
+    its orientation, labels, and conflict markers. Inputs are
     newline-terminated -- the domain of exported source files (ruff enforces a
-    final newline); diff3 and git merge-file differ only on malformed
-    missing-EOL conflict hunks, which exported source never produces.
+    final newline). The two engines can still align a hunk differently when
+    repeated lines make the diff ambiguous: 44 of 3,000 random merges of
+    0-8 lines drawn from 5 letters did.
     """
     diff3 = shutil.which("diff3")
     if diff3 is None:
@@ -5986,6 +5997,7 @@ def test_three_way_merge_byte_matches_diff3(
         [
             diff3,
             "-m",
+            "-E",
             "-L",
             "public",
             "-L",
@@ -7868,18 +7880,32 @@ def _merge_file_returning(
     *,
     stdout: bytes = b"",
     stderr: bytes = b"",
-) -> Callable[..., subprocess.CompletedProcess[bytes]]:
+) -> Callable[..., CompletedProcess[bytes]]:
     """Return a ``subprocess.run`` stand-in whose ``git merge-file`` exits so."""
+    return functools.partial(
+        _merge_file_process,
+        returncode=returncode,
+        stdout=stdout,
+        stderr=stderr,
+    )
 
-    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
-        return subprocess.CompletedProcess(
-            argv,
-            returncode,
-            stdout=stdout,
-            stderr=stderr,
-        )
 
-    return run
+# ``check`` has no default, unlike ``subprocess.run``'s: the merge reads git's exit code
+# itself, so a call that omits or sets it fails here rather than passing by luck.
+def _merge_file_process(
+    argv: list[str],
+    *,
+    check: bool,
+    returncode: int,
+    stdout: bytes,
+    stderr: bytes,
+    **_: object,
+) -> CompletedProcess[bytes]:
+    """Answer one ``git merge-file`` run, raising as ``check`` makes it."""
+    done = CompletedProcess(argv, returncode, stdout=stdout, stderr=stderr)
+    if check:
+        done.check_returncode()
+    return done
 
 
 @pytest.mark.parametrize(
@@ -7902,6 +7928,35 @@ def test_three_way_merge_reports_the_conflicts_git_counts(
         b"merged\n",
         conflicted,
     )
+
+
+@pytest.mark.parametrize(
+    ("incoming", "marker_size"),
+    [(b"a\n", 7), (b"12345678\n", 9)],
+    ids=["diff3 width", "past the longest line"],
+)
+def test_three_way_merge_runs_git_with_named_scratch_and_wide_markers(
+    monkeypatch: pytest.MonkeyPatch,
+    incoming: bytes,
+    marker_size: int,
+) -> None:
+    """Git merges in a named scratch directory with markers no input line matches.
+
+    Markers are diff3's 7 characters, or one longer than the longest line.
+    """
+    argvs: list[list[str]] = []
+    merge_file = _merge_file_returning(0)
+
+    def run(argv: list[str], **kwargs: object) -> CompletedProcess[bytes]:
+        argvs.append(argv)
+        return merge_file(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+    _three_way_merge(current=b"", base=b"", incoming=incoming)
+
+    assert f"--marker-size={marker_size}" in argvs[0]
+    assert Path(argvs[0][-1]).parent.name.startswith("copybarista-merge-")
 
 
 def test_three_way_merge_raises_when_git_exits_with_an_error(
