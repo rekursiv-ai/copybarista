@@ -9,6 +9,7 @@ from io import TextIOWrapper
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, TextIO
 
+import hashlib
 import itertools
 import shutil
 import subprocess
@@ -48,7 +49,6 @@ from copybarista.scripts.sync_export_pr import (
     _render_pr_body,
     _replace_pr_state,
     _replace_tree,
-    _source_rev_digest,
     _state_from_pr_body,
     _upstream_export_workflows,
     export_branch_name,
@@ -118,7 +118,7 @@ def _pr_state() -> PrReplayState:
         body_intro="Public body.",
         body_entries=(),
         applied_source_rev="abc123",
-        applied_source_digest=_source_rev_digest("abc123"),
+        applied_source_digest=hashlib.sha256(b"abc123").hexdigest(),
         metadata_count=0,
     )
 
@@ -897,7 +897,7 @@ def test_base_pr_state_recovers_existing_entry_authors(
             body_intro="Public summary.",
             body_entries=(PrBodyEntry(commit_sha=previous_sha, text="Old update."),),
             applied_source_rev=previous_sha,
-            applied_source_digest=_source_rev_digest(previous_sha),
+            applied_source_digest=hashlib.sha256(previous_sha.encode()).hexdigest(),
             metadata_count=1,
         ),
         branch="copybarista/export/main",
@@ -928,7 +928,7 @@ def test_base_pr_state_recovers_existing_entry_authors(
             url="https://example.test/pr/7",
         ),
         current_source_rev=current_sha,
-        current_source_digest=_source_rev_digest(current_sha),
+        current_source_digest=hashlib.sha256(current_sha.encode()).hexdigest(),
     )
 
     assert state.authors == (
@@ -951,7 +951,8 @@ def test_base_pr_state_drops_stale_raw_entry_markers(
         "- Old update.\n\n"
         "----\n"
         "Copybarista export branch: `copybarista/export/main`\n\n"
-        f"<!-- copybarista:pr-state version=1 applied=sha256:{_source_rev_digest(stale_sha)} -->"
+        "<!-- copybarista:pr-state version=1 "
+        f"applied=sha256:{hashlib.sha256(stale_sha.encode()).hexdigest()} -->"
     )
     request = _export_request(tmp_path)
 
@@ -971,7 +972,7 @@ def test_base_pr_state_drops_stale_raw_entry_markers(
             url="https://example.test/pr/7",
         ),
         current_source_rev="2222222",
-        current_source_digest=_source_rev_digest("2222222"),
+        current_source_digest=hashlib.sha256(b"2222222").hexdigest(),
     )
 
     assert state.body_entries == ()
@@ -992,12 +993,12 @@ def test_base_pr_state_drops_stale_entry_markers(
         "### Updates\n\n"
         f"<!-- copybarista:pr-entry source={stale_marker} -->\n"
         "- Old update.\n"
-        f"<!-- copybarista:pr-entry source=sha256:{_source_rev_digest(previous_sha)} -->\n"
+        f"<!-- copybarista:pr-entry source=sha256:{hashlib.sha256(previous_sha.encode()).hexdigest()} -->\n"
         "- Reachable update.\n\n"
         "----\n"
         "Copybarista export branch: `copybarista/export/main`\n\n"
         f"<!-- copybarista:pr-state version=1 "
-        f"applied=sha256:{_source_rev_digest(previous_sha)} -->"
+        f"applied=sha256:{hashlib.sha256(previous_sha.encode()).hexdigest()} -->"
     )
     request = _export_request(tmp_path)
 
@@ -1027,7 +1028,7 @@ def test_base_pr_state_drops_stale_entry_markers(
             url="https://example.test/pr/7",
         ),
         current_source_rev=current_sha,
-        current_source_digest=_source_rev_digest(current_sha),
+        current_source_digest=hashlib.sha256(current_sha.encode()).hexdigest(),
     )
 
     assert state.authors == (
@@ -1035,7 +1036,7 @@ def test_base_pr_state_drops_stale_entry_markers(
     )
     assert state.body_entries == (
         PrBodyEntry(
-            commit_sha=f"sha256:{_source_rev_digest(previous_sha)}",
+            commit_sha=f"sha256:{hashlib.sha256(previous_sha.encode()).hexdigest()}",
             text="Reachable update.",
         ),
     )
@@ -1066,7 +1067,7 @@ def test_base_pr_state_reads_the_open_pr_whole(
         body_intro="Public summary.",
         body_entries=(PrBodyEntry(commit_sha=previous, text="Old update."),),
         applied_source_rev=previous,
-        applied_source_digest=_source_rev_digest(previous),
+        applied_source_digest=hashlib.sha256(previous.encode()).hexdigest(),
         metadata_count=1,
     )
     body = _render_pr_body(
@@ -1088,7 +1089,7 @@ def test_base_pr_state_reads_the_open_pr_whole(
         request=_export_request(tmp_path),
         current_pr=_marked_pr(body=body),
         current_source_rev="2222222",
-        current_source_digest=_source_rev_digest("2222222"),
+        current_source_digest=hashlib.sha256(b"2222222").hexdigest(),
     )
 
     assert state == replace(
@@ -1097,7 +1098,7 @@ def test_base_pr_state_reads_the_open_pr_whole(
     )
     assert state.title == "Current title"
     assert state.body_intro == "Public summary."
-    assert state.applied_source_digest == _source_rev_digest(previous)
+    assert state.applied_source_digest == hashlib.sha256(previous.encode()).hexdigest()
 
 
 def test_base_pr_state_falls_back_to_the_default_body_for_an_empty_summary(
@@ -1108,14 +1109,14 @@ def test_base_pr_state_falls_back_to_the_default_body_for_an_empty_summary(
         "----\n"
         "Copybarista export branch: `copybarista/export/main`\n\n"
         f"<!-- copybarista:pr-state version=1 "
-        f"applied=sha256:{_source_rev_digest(previous)} -->"
+        f"applied=sha256:{hashlib.sha256(previous.encode()).hexdigest()} -->"
     )
 
     state = _base_pr_state(
         request=_export_request(tmp_path),
         current_pr=_marked_pr(body=body),
         current_source_rev="2222222",
-        current_source_digest=_source_rev_digest("2222222"),
+        current_source_digest=hashlib.sha256(b"2222222").hexdigest(),
     )
 
     assert state.body_intro == "Public body."
@@ -1128,7 +1129,7 @@ def test_base_pr_state_without_an_open_pr_starts_from_the_defaults(
         request=_export_request(tmp_path),
         current_pr=None,
         current_source_rev="2222222",
-        current_source_digest=_source_rev_digest("2222222"),
+        current_source_digest=hashlib.sha256(b"2222222").hexdigest(),
     )
 
     assert state == PrReplayState(
@@ -1137,7 +1138,7 @@ def test_base_pr_state_without_an_open_pr_starts_from_the_defaults(
         body_intro="Public body.",
         body_entries=(),
         applied_source_rev="2222222",
-        applied_source_digest=_source_rev_digest("2222222"),
+        applied_source_digest=hashlib.sha256(b"2222222").hexdigest(),
         metadata_count=0,
     )
 
@@ -1251,7 +1252,7 @@ def test_render_pr_body_includes_state_marker_without_raw_source_sha():
             body_intro="Public summary.",
             body_entries=(PrBodyEntry(commit_sha=source_rev, text="Public update."),),
             applied_source_rev=source_rev,
-            applied_source_digest=_source_rev_digest(source_rev),
+            applied_source_digest=hashlib.sha256(source_rev.encode()).hexdigest(),
             metadata_count=1,
         ),
         branch="copybarista/export/main",
@@ -1275,7 +1276,7 @@ def test_render_pr_body_fills_repository_template():
             body_intro="Public summary.",
             body_entries=(PrBodyEntry(commit_sha=source_rev, text="Public update."),),
             applied_source_rev=source_rev,
-            applied_source_digest=_source_rev_digest(source_rev),
+            applied_source_digest=hashlib.sha256(source_rev.encode()).hexdigest(),
             metadata_count=1,
         ),
         branch="copybarista/export/main",
@@ -1314,7 +1315,7 @@ def test_state_from_pr_body_reads_templated_summary():
             body_intro="Public summary.",
             body_entries=(PrBodyEntry(commit_sha=source_rev, text="Public update."),),
             applied_source_rev=source_rev,
-            applied_source_digest=_source_rev_digest(source_rev),
+            applied_source_digest=hashlib.sha256(source_rev.encode()).hexdigest(),
             metadata_count=1,
         ),
         branch="copybarista/export/main",
@@ -1351,7 +1352,7 @@ def test_render_pr_body_round_trips_multiline_append_entries():
                 PrBodyEntry(commit_sha=source_rev, text="First line.\nSecond line."),
             ),
             applied_source_rev=source_rev,
-            applied_source_digest=_source_rev_digest(source_rev),
+            applied_source_digest=hashlib.sha256(source_rev.encode()).hexdigest(),
             metadata_count=1,
         ),
         branch="copybarista/export/main",
@@ -1366,7 +1367,8 @@ def test_render_pr_body_round_trips_multiline_append_entries():
     )
 
     assert (
-        state.body_entries[0].commit_sha == f"sha256:{_source_rev_digest(source_rev)}"
+        state.body_entries[0].commit_sha
+        == f"sha256:{hashlib.sha256(source_rev.encode()).hexdigest()}"
     )
     assert state.body_entries[0].text == "First line.\nSecond line."
 
@@ -1405,7 +1407,7 @@ def test_state_from_pr_body_preserves_horizontal_rule_in_summary():
             body_intro="Before\n\n----\n\nAfter",
             body_entries=(),
             applied_source_rev=source_rev,
-            applied_source_digest=_source_rev_digest(source_rev),
+            applied_source_digest=hashlib.sha256(source_rev.encode()).hexdigest(),
             metadata_count=1,
         ),
         branch="copybarista/export/main",
@@ -2349,7 +2351,7 @@ def test_replay_without_metadata_keeps_generic_pr_text():
         body_intro="Updates the generated Sagent public repository export.",
         body_entries=(),
         applied_source_rev="abc123",
-        applied_source_digest=_source_rev_digest("abc123"),
+        applied_source_digest=hashlib.sha256(b"abc123").hexdigest(),
         metadata_count=0,
     )
 
@@ -6275,9 +6277,12 @@ def test_an_entry_marker_gives_its_source_among_other_tokens() -> None:
     assert sync_export_pr._entry_commit_marker("<!-- copybarista:pr-entry -->") is None
 
 
-def test_a_source_revision_digest_is_the_sha256_of_its_utf8() -> None:
-    assert _source_rev_digest("é") == (
-        "4a99557e4033c3539de2eb65472017cad5f9557f7a0625a09f1c3f6e2ba69c4c"
+def test_an_entry_marker_digests_its_source_revision_as_utf8() -> None:
+    entry = PrBodyEntry(commit_sha="é", text="Update.")
+
+    assert sync_export_pr._entry_marker(entry) == (
+        "<!-- copybarista:pr-entry source=sha256:"
+        "4a99557e4033c3539de2eb65472017cad5f9557f7a0625a09f1c3f6e2ba69c4c -->"
     )
 
 
@@ -6869,7 +6874,7 @@ def test_each_kind_of_source_marker_is_resolved_in_the_source_checkout(
     assert resolve(source_dir=_SRC, marker="sha:abc", marker_source="m") == "abc"
     assert resolve(
         source_dir=_SRC,
-        marker=f"sha256:{_source_rev_digest('c0ffee')}",
+        marker=f"sha256:{hashlib.sha256(b'c0ffee').hexdigest()}",
         marker_source="m",
     ) == ("c0ffee")
     assert answers.calls == [
@@ -7992,7 +7997,7 @@ def test_the_replay_plan_hands_each_step_its_own_inputs(
 
     plan = sync_export_pr._resolve_pr_replay_plan(request=request, pr_template="")
 
-    digest = _source_rev_digest(head)
+    digest = hashlib.sha256(head.encode()).hexdigest()
     assert seen == {
         "_current_source_rev": {"source_dir": _SRC, "fallback": "fallback"},
         "_current_pr": {
@@ -8025,7 +8030,7 @@ def test_the_replay_plan_hands_each_step_its_own_inputs(
     }
     assert plan.replay_base == replay_base
     assert plan.replay_base_digest == (
-        _source_rev_digest(replay_base) if replay_base else ""
+        hashlib.sha256(replay_base.encode()).hexdigest() if replay_base else ""
     )
     assert plan.current_pr is current_pr
     assert plan.state == PrReplayState(

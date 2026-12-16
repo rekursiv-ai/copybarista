@@ -1373,7 +1373,9 @@ def _resolve_pr_replay_plan(
         source_dir=request.source_dir,
         fallback=request.source_sha,
     )
-    current_source_digest = _source_rev_digest(current_source_rev)
+    current_source_digest = hashlib.sha256(
+        current_source_rev.encode("utf-8"),
+    ).hexdigest()
     current_pr = _current_pr(
         branch=request.branch,
         repo=request.target_repo,
@@ -1442,7 +1444,9 @@ def _resolve_pr_replay_plan(
             state=state,
             body="",
             replay_base=replay_base,
-            replay_base_digest=_source_rev_digest(replay_base) if replay_base else "",
+            replay_base_digest=hashlib.sha256(replay_base.encode("utf-8")).hexdigest()
+            if replay_base
+            else "",
             current_pr=current_pr,
         ),
         pr_template=pr_template,
@@ -2730,7 +2734,7 @@ def _maybe_resolve_source_digest(*, source_dir: Path, digest: str) -> str:
     """Resolve a source SHA digest if it remains reachable."""
     result = _run(["git", "rev-list", "HEAD"], cwd=source_dir, capture=True)
     for commit_sha in result.stdout.splitlines():
-        if _source_rev_digest(commit_sha) == digest:
+        if hashlib.sha256(commit_sha.encode("utf-8")).hexdigest() == digest:
             return commit_sha
     return ""
 
@@ -2757,11 +2761,6 @@ def _source_parent(*, source_dir: Path, rev: str) -> str:
     if result.returncode == 0:
         return result.stdout.strip()
     return ""
-
-
-def _source_rev_digest(rev: str) -> str:
-    """Return the public-safe digest for a private source revision."""
-    return hashlib.sha256(rev.encode("utf-8")).hexdigest()
 
 
 def _metadata_error(commit_sha: str, field: str, reason: str) -> PrMetadataError:
@@ -2982,7 +2981,8 @@ def _entry_marker(entry: PrBodyEntry) -> str:
     """Return the public-safe marker for an appended body entry."""
     if not entry.commit_sha:
         return ""
-    return f"{PR_ENTRY_PREFIX}source=sha256:{_source_rev_digest(entry.commit_sha)} -->"
+    digest = hashlib.sha256(entry.commit_sha.encode("utf-8")).hexdigest()
+    return f"{PR_ENTRY_PREFIX}source=sha256:{digest} -->"
 
 
 def _entry_commit_marker(line: str) -> str | None:
