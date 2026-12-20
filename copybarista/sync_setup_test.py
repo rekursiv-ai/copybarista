@@ -1415,7 +1415,12 @@ def test_every_hook_ci_skips_runs_in_its_other_stage():
     }
 
     def skipped(command: str) -> set[str]:
-        return set(shlex.split(command)[0].removeprefix("SKIP=").split(","))
+        return {
+            hook
+            for token in shlex.split(command)
+            if token.startswith("SKIP=")
+            for hook in token.removeprefix("SKIP=").split(",")
+        }
 
     at_commit, at_push = skipped(CI_COMMANDS[1]), skipped(CI_COMMANDS[2])
     assert "--hook-stage pre-commit" in CI_COMMANDS[1]
