@@ -1111,7 +1111,7 @@ def test_accepts_sky_extra_origin_files_as_file_copies(tmp_path: Path):
             name = "export",
             origin = folder.origin(),
             destination = folder.destination(),
-            origin_files = glob([ROOT + "/**", ".codespell-ignore", "typings/cloudpickle/**"]),
+            origin_files = glob([ROOT + "/**", "AI_POLICY.md", "typings/cloudpickle/**"]),
             authoring = authoring.pass_thru("Demo Export <demo@copybarista.test>"),
             mode = "SQUASH",
             transformations = [core.move(ROOT, "")],
@@ -1123,7 +1123,7 @@ def test_accepts_sky_extra_origin_files_as_file_copies(tmp_path: Path):
 
     assert config.source_root == "project"
     assert [(copy.source, copy.destination) for copy in config.files.copy] == [
-        (".codespell-ignore", ".codespell-ignore"),
+        ("AI_POLICY.md", "AI_POLICY.md"),
         ("typings/cloudpickle", "typings/cloudpickle"),
     ]
 

@@ -2634,15 +2634,15 @@ def test_export_inputs_name_every_file_the_export_reads(tmp_path: Path):
 
 def test_export_workflow_lists_an_input_once():
     workflow = export_workflow(
-        _settings(export_watch_paths=(".codespell-ignore", "lib/files/**")),
+        _settings(export_watch_paths=("AI_POLICY.md", "lib/files/**")),
         inputs=(
-            ".codespell-ignore",
+            "AI_POLICY.md",
             "lib/files/**",
             "packages/configgle/pyproject.delta.toml",
         ),
     )
 
-    assert workflow.count('".codespell-ignore"') == 1
+    assert workflow.count('"AI_POLICY.md"') == 1
     assert workflow.count('"lib/files/**"') == 1
 
 
@@ -2659,11 +2659,11 @@ def test_export_workflow_skips_an_input_a_watch_glob_covers():
 
 def test_export_workflow_watches_additional_source_paths():
     workflow = export_workflow(
-        _settings(export_watch_paths=(".codespell-ignore", "docs/POLICY.md")),
+        _settings(export_watch_paths=("AI_POLICY.md", "docs/POLICY.md")),
         inputs=(),
     )
 
-    assert '      - ".codespell-ignore"' in workflow
+    assert '      - "AI_POLICY.md"' in workflow
     assert '      - "docs/POLICY.md"' in workflow
 
 
