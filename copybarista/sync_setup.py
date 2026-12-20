@@ -51,12 +51,15 @@ CI_COMMANDS: Final = (
     # Compiled here, not on first import: pytest's `error` filter otherwise turns a
     # dependency's SyntaxWarning (torchao 0.18's docstring) into a collection error.
     "uv sync --frozen --all-groups --compile-bytecode",
+    # The sync above is the only one. A git dependency tagged after the lock builds
+    # a version the lock does not name, so every hook's `uv run` reinstalled it while
+    # parallel hooks imported it: "No module named codedoctor" (sagent, 2026-12-20).
     (
-        "SKIP=ty-check,pyrefly-check uv run pre-commit run --all-files "
+        "UV_NO_SYNC=1 SKIP=ty-check,pyrefly-check uv run pre-commit run --all-files "
         "--hook-stage pre-commit"
     ),
     (
-        "SKIP=pytest-global,pytest-slow-global,pytest-ci-smoke-global,"
+        "UV_NO_SYNC=1 SKIP=pytest-global,pytest-slow-global,pytest-ci-smoke-global,"
         "pytest-integration-global uv run pre-commit run --all-files "
         "--hook-stage pre-push"
     ),
