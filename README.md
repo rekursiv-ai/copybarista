@@ -594,7 +594,7 @@ uv run --all-groups pre-commit install
 uv run --all-groups pre-commit run --all-files
 uv run --all-groups ruff check --no-fix --no-cache .
 uv run --all-groups ruff format --check --no-cache .
-uv run --all-groups codespell .
+uv run --all-groups typos
 uv run --all-groups ty check
 uv run --all-groups basedpyright copybarista tests scripts
 uv run --all-groups pytest

@@ -6,7 +6,7 @@
 
 - [ ] `ruff check`
 - [ ] `ruff format --check`
-- [ ] `codespell`
+- [ ] `typos`
 - [ ] `ty check`
 - [ ] `basedpyright`
 - [ ] `pytest`
