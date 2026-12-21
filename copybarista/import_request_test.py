@@ -6634,12 +6634,16 @@ def _importer(
     files: dict[str, object] | None = None,
     transforms: tuple[Transform, ...] = (),
     merge_import: bool = False,
+    source_root: str = "",
 ) -> ChangeRequestImporter:
     """Return an importer over empty trees under ``tmp_path``, with ``transforms``."""
     for name in ("public-base", "public-head", "source-base", "destination"):
         (tmp_path / name).mkdir()
     config = parse_config(
-        {"workflow": {"source_root": ""}, "files": files or {"include": ["**"]}},
+        {
+            "workflow": {"source_root": source_root},
+            "files": files or {"include": ["**"]},
+        },
     )
     return ChangeRequestImporter(
         config=dataclasses.replace(config, transforms=transforms),
@@ -6993,6 +6997,224 @@ def test_an_applied_change_reformats_the_file_it_wrote(
 
     assert (importer.destination / "src/m.py").read_text(encoding="utf-8") == "V = 1\n"
     assert calls == ["src/m.py", "src/m.py"]
+
+
+# ``ns.dep`` is a regular package, ``ns.data`` a namespace package (no ``__init__.py``),
+# and ``ns.tool`` a module: each is importable as ``ns.*``.
+def _namespaced_importer(tmp_path: Path) -> ChangeRequestImporter:
+    """Return an importer for ``ns/pkg`` beside the source's other ``ns`` modules."""
+    importer = _importer(tmp_path, source_root="ns/pkg")
+    for package in ("ns", "ns/dep", "ns/pkg"):
+        (importer.destination / package).mkdir(exist_ok=True)
+        (importer.destination / package / "__init__.py").write_text("")
+    (importer.destination / "ns/data").mkdir()
+    (importer.destination / "ns/tool.py").write_text("")
+    return importer
+
+
+def _write_source(importer: ChangeRequestImporter, text: str) -> Path:
+    target = importer.destination / "ns/pkg/m.py"
+    target.write_text(text, encoding="utf-8")
+    return target
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("from dep import x\n", "dep"),
+        ("import dep\n", "dep"),
+        ("import os, dep.sub as d\n", "dep"),
+        (
+            (
+                "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n"
+                "    from dep.sub import x\n"
+            ),
+            "dep",
+        ),
+        ("import data.x\n", "data"),
+        ("from tool import run\n", "tool"),
+        ("import pkg\n", "pkg"),
+    ],
+    ids=[
+        "from",
+        "import",
+        "dotted-in-list",
+        "type-checking",
+        "namespace-package",
+        "module",
+        "own-package",
+    ],
+)
+def test_import_refuses_a_bare_import_of_a_source_sibling(
+    tmp_path: Path,
+    text: str,
+    name: str,
+) -> None:
+    """A module the source spells ``ns.<name>`` must not land as bare ``<name>``.
+
+    The import then runs the source's lint fixes on the file, and those act on
+    what each import resolves to: an unmapped name is foreign there, so a fix
+    can move a runtime-needed name under ``TYPE_CHECKING``. Refusing names the
+    missing ``replace`` instead of letting that rewrite land.
+    """
+    importer = _namespaced_importer(tmp_path)
+    target = _write_source(importer, text)
+
+    with pytest.raises(
+        ImportRequestError,
+        match=(
+            rf"^pkg/m\.py imports `{name}`, which the source spells `ns\.{name}`; "
+            rf"add a replace transform from `ns\.{name}` to `{name}`$"
+        ),
+    ):
+        importer._refuse_unmapped_sibling_imports(
+            change=ImportChange(
+                public="pkg/m.py",
+                source="ns/pkg/m.py",
+                action="created",
+            ),
+            target=target,
+        )
+
+
+def test_import_refuses_a_bare_sibling_import_in_a_stub(tmp_path: Path) -> None:
+    """A ``.pyi`` stub is checked as a module is: ruff fixes stubs too."""
+    importer = _namespaced_importer(tmp_path)
+    stub = importer.destination / "ns/pkg/m.pyi"
+    stub.write_text("from dep import x\n", encoding="utf-8")
+
+    with pytest.raises(ImportRequestError, match=r"^pkg/m\.pyi imports `dep`"):
+        importer._refuse_unmapped_sibling_imports(
+            change=ImportChange(
+                public="pkg/m.pyi",
+                source="ns/pkg/m.pyi",
+                action="created",
+            ),
+            target=stub,
+        )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "from ns.dep import x\nimport ns.dep\n",
+        "from . import x\nfrom .dep import y\n",
+        "import os\nfrom collections import abc\n",
+        "def broken(:\n",
+    ],
+    ids=["mapped", "relative", "third-party", "unparsable"],
+)
+def test_import_accepts_every_other_import(tmp_path: Path, text: str) -> None:
+    """Only a bare top-level name the source holds under ``ns`` is refused.
+
+    Unparsable text is left to the validation that follows: no lint fix can
+    rewrite it.
+    """
+    importer = _namespaced_importer(tmp_path)
+    target = _write_source(importer, text)
+
+    importer._refuse_unmapped_sibling_imports(
+        change=ImportChange(public="pkg/m.py", source="ns/pkg/m.py", action="created"),
+        target=target,
+    )
+
+
+def test_import_checks_sibling_imports_only_in_python_under_a_package_root(
+    tmp_path: Path,
+) -> None:
+    """No namespace package, or a non-Python file, has no import spelling to map.
+
+    A source root at the checkout root, or under a directory that is no
+    package, leaves ``dep`` importable only as ``dep``.
+    """
+    for name, source_root in (("bare", ""), ("plain-dir", "internal/pkg")):
+        (tmp_path / name).mkdir()
+        rootless = _importer(tmp_path / name, source_root=source_root)
+        for package in ("dep", "internal/dep", "internal/pkg"):
+            (rootless.destination / package).mkdir(parents=True)
+        # Even a checkout root that is itself a package names no namespace.
+        (rootless.destination / "__init__.py").write_text("")
+        (rootless.destination / "m.py").write_text("import dep\n")
+        rootless._refuse_unmapped_sibling_imports(
+            change=ImportChange(public="m.py", source="m.py", action="created"),
+            target=rootless.destination / "m.py",
+        )
+
+    (tmp_path / "namespaced").mkdir()
+    importer = _namespaced_importer(tmp_path / "namespaced")
+    notes = importer.destination / "ns/pkg/notes.md"
+    notes.write_text("import dep\n", encoding="utf-8")
+    importer._refuse_unmapped_sibling_imports(
+        change=ImportChange(
+            public="pkg/notes.md",
+            source="ns/pkg/notes.md",
+            action="created",
+        ),
+        target=notes,
+    )
+
+
+_UNMAPPED_HEAD = "from dep import x\nV = 1\n"
+_UNMAPPED_CHANGE = ImportChange(public="m.py", source="ns/pkg/m.py", action="modified")
+
+
+def _reformatting_importer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[ChangeRequestImporter, list[list[str]]]:
+    """Return a namespaced importer that formats with ruff, and its recorded runs."""
+    calls: list[list[str]] = []
+
+    class _Runner:
+        def run(self, argv: list[str], *, check: bool, cwd: Path | None) -> None:
+            del check, cwd
+            calls.append(argv)
+
+    monkeypatch.setattr(import_request, "CommandRunner", _Runner)
+    importer = _namespaced_importer(tmp_path)
+    importer = replace(
+        importer,
+        config=replace(
+            importer.config,
+            transforms=(Transform(id="rf", type="ruff_format", path="."),),
+        ),
+    )
+    (importer.public_head / "m.py").write_text(_UNMAPPED_HEAD, encoding="utf-8")
+    return importer, calls
+
+
+def test_an_applied_unmapped_sibling_import_fails_before_the_reformat(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The write path refuses before ``ruff check --fix`` can touch the file."""
+    importer, calls = _reformatting_importer(tmp_path, monkeypatch)
+
+    with pytest.raises(ImportRequestError, match="imports `dep`"):
+        _ = importer._apply_change(_UNMAPPED_CHANGE)
+
+    assert calls == []
+
+
+def test_a_merged_unmapped_sibling_import_fails_before_the_reformat(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The three-way merge path refuses before the reformat, as the write path does."""
+    importer, calls = _reformatting_importer(tmp_path, monkeypatch)
+    # Source drifted from the public base, so the file three-way merges.
+    (importer.public_base / "m.py").write_text("V = 1\n", encoding="utf-8")
+    export = tmp_path / "export"
+    export.mkdir()
+    (export / "m.py").write_text("V = 1\nW = 2\n", encoding="utf-8")
+
+    with pytest.raises(ImportRequestError, match="imports `dep`"):
+        _ = importer._merge_change(change=_UNMAPPED_CHANGE, source_export=export)
+
+    assert calls == []
+    assert (importer.destination / "ns/pkg/m.py").read_text(encoding="utf-8") == (
+        "from dep import x\nV = 1\nW = 2\n"
+    )
 
 
 def test_a_public_base_link_is_read_as_a_link(tmp_path: Path):

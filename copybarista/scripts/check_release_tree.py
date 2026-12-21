@@ -169,18 +169,36 @@ def _content_errors(root: Path) -> tuple[str, ...]:
         "<!-- copybarista:private-sync:start -->",
         "<!-- copybarista:private-sync:end -->",
     )
-    # Patterns, not substrings: one entry covers every casing a leaked name can
-    # take, so a spelling nobody enumerated cannot slip past. Each is written
-    # split across concatenation because this file is itself scanned.
+    # Patterns, not substrings, searched ignoring case: one entry covers every
+    # casing a leaked name can take, so a spelling nobody enumerated cannot slip
+    # past. Each bracket keeps its pattern from matching its own text, since this
+    # file is itself scanned.
     blocked_text = (
-        (r"loop" + r"[./]experimental", "monorepo path"),
-        (r"loop" + r"[./]lib", "monorepo path"),
-        (r"loop" + r"[./]copybarista", "monorepo path"),
-        (r"/Users" + r"/dan", "local developer path"),
-        (r"~/" + r"loop", "local developer path"),
-        # No trailing \b: it would not fire between "p" and a digit, so the
-        # successor project's "...2" spelling sailed through until widened.
-        (r"\b[Kk]now" + r"[Oo]p", "private project name"),
+        (
+            r"loop[./]experimental",  # pragma: no mutate[case-insensitive] -- re.IGNORECASE.
+            "monorepo path",
+        ),
+        (
+            r"loop[./]lib",  # pragma: no mutate[case-insensitive] -- re.IGNORECASE.
+            "monorepo path",
+        ),
+        (
+            r"loop[./]copybarista",  # pragma: no mutate[case-insensitive] -- re.IGNORECASE.
+            "monorepo path",
+        ),
+        (
+            r"/User[s]/dan",  # pragma: no mutate[case-insensitive] -- re.IGNORECASE.
+            "local developer path",
+        ),
+        (
+            r"~/[l]oop",  # pragma: no mutate[case-insensitive] -- re.IGNORECASE.
+            "local developer path",
+        ),
+        # The project's own name is public; its successor's "...2" name is not.
+        (
+            r"\bknow[o]p2",  # pragma: no mutate[case-insensitive] -- re.IGNORECASE.
+            "private project name",
+        ),
     )
     blocked_text_by_path = {
         ".gitignore": ("private/testdata",),
@@ -195,7 +213,10 @@ def _content_errors(root: Path) -> tuple[str, ...]:
     errors: list[str] = []
     for path in _content_paths(root):
         rel = path.relative_to(root).as_posix()
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = path.read_text(
+            encoding="utf-8",  # pragma: no mutate -- Linux's default encoding is UTF-8 (PEP 538).
+            errors="replace",
+        )
         if any(marker in text for marker in private_sync_markers):
             errors.append(f"Private sync marker must not be exported: {rel}")
         errors.extend(

@@ -12,6 +12,7 @@ from os import walk
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final, Literal, cast
 
+import ast
 import difflib
 import itertools
 import re
@@ -658,8 +659,43 @@ class ChangeRequestImporter:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(head_data)
         shutil.copymode(public_path, dst=target)
+        self._refuse_unmapped_sibling_imports(change=change, target=target)
         self._reformat_imported_source(change=change, target=target)
         return change
+
+    # The reformat below runs the source's lint fixes, and those act on what each
+    # import resolves to. Public spells a sibling package bare (``dep``) where the
+    # source spells it under its namespace (``ns.dep``); with no replace
+    # rule mapping the two, the bare name lands unresolved, and a fix keyed to the
+    # source spelling -- ``runtime-evaluated-base-classes`` -- then moves names the
+    # sibling reads at runtime under ``TYPE_CHECKING``. The round-trip check only
+    # sees a diff long after, so refuse here and name the missing rule.
+    def _refuse_unmapped_sibling_imports(
+        self,
+        *,
+        change: ImportChange,
+        target: Path,
+    ) -> None:
+        """Raise when a written Python file imports a source module by its bare name."""
+        if target.suffix not in (".py", ".pyi"):
+            return
+        root = PurePosixPath(self.config.source_root).parts[:1]
+        namespace = self.destination.joinpath(*root)
+        if not root or not (namespace / "__init__.py").is_file():
+            return
+        try:
+            tree = ast.parse(target.read_bytes())
+        except SyntaxError:
+            # Unparsable text is left to validation: no lint fix can rewrite it.
+            return
+        for name in _imported_top_level_names(tree):
+            # A package, namespace package, or module: each imports as ``ns.name``.
+            if (namespace / name).is_dir() or (namespace / f"{name}.py").is_file():
+                raise ImportRequestError(
+                    f"{change.public} imports `{name}`, which the source spells "
+                    f"`{root[0]}.{name}`; add a replace transform from "
+                    f"`{root[0]}.{name}` to `{name}`",
+                )
 
     # A formatter has no content inverse, so ``_reverse_content`` skips it on import.
     # But a namespace ``replace`` reverses by pure text substitution that preserves
@@ -994,6 +1030,7 @@ class ChangeRequestImporter:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(merged_source)
         shutil.copymode(public_path, dst=target)
+        self._refuse_unmapped_sibling_imports(change=change, target=target)
         self._reformat_imported_source(change=change, target=target)
         return _with_outcome(change, "merged"), conflicted
 
@@ -2388,6 +2425,21 @@ def _same_render(left: bytes, right: bytes) -> bool:
 # Carried means merging public's change onto the render changes nothing, so loop's own
 # edits beside it survive and only a conflict or an absent change fails. Text git cannot
 # merge (binary) is carried only verbatim.
+def _imported_top_level_names(tree: ast.Module) -> tuple[str, ...]:
+    """Return the top-level package of each absolute import in ``tree``, in order."""
+    names: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.extend(alias.name.partition(".")[0] for alias in node.names)
+        elif (
+            isinstance(node, ast.ImportFrom)
+            and node.level == 0
+            and node.module is not None
+        ):
+            names.append(node.module.partition(".")[0])
+    return tuple(names)
+
+
 def _contains_public_change(
     *,
     base: TreeEntry | None,
