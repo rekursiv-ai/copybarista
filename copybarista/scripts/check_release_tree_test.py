@@ -175,13 +175,34 @@ def test_check_tree_rejects_private_project_names_in_root_docs(tmp_path: Path):
     """
     _write_required_tree(tmp_path)
     (tmp_path / "NOTES.md").write_text(
-        "Published " + "kNoWoP" + " sync notes.\n",
+        "Published " + "kNoWoP" + "2 sync notes.\n",
         encoding="utf-8",
     )
 
     errors = check_tree(root=tmp_path)
 
     assert any("private project name" in error for error in errors)
+
+
+def test_check_tree_scans_text_that_is_not_valid_utf8(tmp_path: Path):
+    """A stray undecodable byte must not hide the rest of the file from the scan."""
+    _write_required_tree(tmp_path)
+    (tmp_path / "NOTES.md").write_bytes(b"\xff " + b"loop" + b"/experimental\n")
+
+    errors = check_tree(root=tmp_path)
+
+    assert "monorepo path must not be exported: NOTES.md" in errors
+
+
+def test_check_tree_allows_the_public_project_name(tmp_path: Path):
+    """KnowOp has a public website, so only its successor's name is private."""
+    _write_required_tree(tmp_path)
+    (tmp_path / "NOTES.md").write_text(
+        "Runs on " + "KnowOp" + " and " + "knowop" + ".ai.\n",
+        encoding="utf-8",
+    )
+
+    assert check_tree(root=tmp_path) == ()
 
 
 def test_check_tree_allows_root_git_for_checked_out_public_repo(tmp_path: Path):
