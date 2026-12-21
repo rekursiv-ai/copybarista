@@ -27,6 +27,7 @@ from copybarista.leak_check import (
     check_leaks,
     enforce_leak_check,
 )
+from copybarista.lib.files.grep import GrepError
 
 
 if TYPE_CHECKING:
@@ -538,12 +539,23 @@ def test_text_rule_reads_a_path_holding_colons_and_digits(tmp_path: Path):
     ]
 
 
-def test_a_rule_ripgrep_cannot_run_fails_the_check_by_name(tmp_path: Path):
+def test_a_rule_the_search_cannot_run_fails_the_check_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     (tmp_path / "a.md").write_text("x\n", encoding="utf-8")
-    # Python ``re`` (the config validator) accepts ``\Z``; ripgrep refuses it.
-    rule = ForbiddenTextRule(id="bad", pattern=r"x\Z", paths=("*.md",))
 
-    with pytest.raises(LeakCheckError, match=r"^Leak check rule 'bad' could not run: "):
+    def failing_grep(paths: object, query: Query) -> list[str]:
+        del paths, query
+        raise GrepError("ripgrep error (exit 2): bad")
+
+    monkeypatch.setattr(leak_check, "grep", failing_grep)
+    rule = ForbiddenTextRule(id="bad", pattern="x", paths=("*.md",))
+
+    with pytest.raises(
+        LeakCheckError,
+        match=r"^Leak check rule 'bad' could not run: ripgrep error \(exit 2\): bad$",
+    ):
         _text_violations(tmp_path, rule)
 
 
