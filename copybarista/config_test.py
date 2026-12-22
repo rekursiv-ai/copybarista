@@ -956,8 +956,8 @@ def test_parses_and_round_trips_module_replace(tmp_path: Path):
     "body",
     [
         pytest.param(
-            'before = "internal.lib.userdirs"\nafter = "pkg"\nmodule = true\n',
-            id="after-not-dotted",
+            'before = "internal"\nafter = "pkg"\nmodule = true\n',
+            id="neither-dotted",
         ),
         pytest.param(
             'before = "internal.lib.userdirs"\nafter = "pkg.lib.${s}"\n'

@@ -306,10 +306,12 @@ class Transform:
     # dotfiles (``.pkg``).
     regex_groups: tuple[tuple[str, str], ...] = ()
 
-    # ``before``/``after`` are dotted module paths and the rule covers every
-    # import spelling of them (``template.compile_module_replace``): the dotted
-    # token AND ``from parent import leaf``. Replaces the per-leaf twin rules
-    # configs used to carry for each vendored module.
+    # ``before``/``after`` are module paths, one of them dotted, and the rule
+    # covers every import spelling of them (``template.compile_module_replace``):
+    # the dotted token AND ``from parent import leaf``. Replaces the per-leaf twin
+    # rules configs used to carry for each vendored module. A bare side names a
+    # sibling that ships under its own name, and its reverse rewrites only the
+    # spellings that resolve that package, never a word that contains it.
     module: bool = False
 
     destination: str = ""

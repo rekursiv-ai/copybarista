@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Final
+
 import pytest
 
 from copybarista.errors import ConfigError
@@ -277,17 +279,157 @@ def test_module_replace_across_a_leaf_rename() -> None:
     )
 
 
-def test_module_replace_rejects_a_non_dotted_path() -> None:
+def test_module_replace_rejects_a_non_module_path() -> None:
     with pytest.raises(
         ConfigError,
-        match=r"^module replace after must be a dotted module path: 'widget'$",
-    ):
-        compile_module_replace(before="acme.internal.lib.userdirs", after="widget")
-    with pytest.raises(
-        ConfigError,
-        match=r"^module replace before must be a dotted module path: 'a\.user-dirs'$",
+        match=r"^module replace before must be a module path: 'a\.user-dirs'$",
     ):
         compile_module_replace(before="a.user-dirs", after="w.x")
+    with pytest.raises(
+        ConfigError,
+        match=r"^module replace after must be a module path: 'w\.'$",
+    ):
+        compile_module_replace(before="a.b", after="w.")
+    with pytest.raises(
+        ConfigError,
+        match=r"^module replace needs a dotted path on one side: 'a' -> 'b'$",
+    ):
+        compile_module_replace(before="a", after="b")
+
+
+# A sibling package ships under its bare name (``widget``) and is spelled
+# ``acme.widget`` in source. Each pair is (source, public); forward maps the first to
+# the second, and reverse maps the second back to a source that forwards to it again.
+_TOP_LEVEL: Final = (
+    pytest.param("from acme.widget import x\n", "from widget import x\n", id="from"),
+    pytest.param(
+        "from acme.widget.sub import x\n",
+        "from widget.sub import x\n",
+        id="from-submodule",
+    ),
+    pytest.param("import acme.widget\n", "import widget\n", id="import"),
+    pytest.param("import acme.widget as w\n", "import widget as w\n", id="import-as"),
+    pytest.param("x = acme.widget.load(y)\n", "x = widget.load(y)\n", id="attribute"),
+    pytest.param(
+        "    from acme.widget import x\n",
+        "    from widget import x\n",
+        id="indented",
+    ),
+    pytest.param(
+        'load = lazy_import("acme.widget", "load")\n',
+        'load = lazy_import("widget", "load")\n',
+        id="lazy-import",
+    ),
+    pytest.param(
+        "module = importlib.import_module('acme.widget')\n",
+        "module = importlib.import_module('widget')\n",
+        id="import-module",
+    ),
+    pytest.param(
+        'spec = find_spec( "acme.widget")\n',
+        'spec = find_spec( "widget")\n',
+        id="find-spec",
+    ),
+)
+
+
+@pytest.mark.parametrize(("source", "public"), _TOP_LEVEL)
+def test_module_replace_renames_a_top_level_package(source: str, public: str) -> None:
+    """``acme.widget`` <-> ``widget`` covers every spelling that binds the package."""
+    forward = compile_module_replace(before="acme.widget", after="widget")
+    reverse = compile_module_replace(before="widget", after="acme.widget")
+
+    assert forward.apply(source) == public
+    assert reverse.apply(public) == source
+
+
+def test_module_replace_lifts_from_parent_import_to_a_bare_import() -> None:
+    """``from acme import widget`` binds ``widget``, as public's ``import widget`` does.
+
+    Reverse picks the dotted spelling, which binds ``acme``; its attribute uses
+    follow, so the reversed source still forwards to the same public text.
+    """
+    forward = compile_module_replace(before="acme.widget", after="widget")
+    reverse = compile_module_replace(before="widget", after="acme.widget")
+    source = "from acme import widget\nwidget.load(y)\n"
+    public = "import widget\nwidget.load(y)\n"
+
+    assert forward.apply(source) == public
+    assert reverse.apply(public) == "import acme.widget\nacme.widget.load(y)\n"
+    assert forward.apply(reverse.apply(public)) == public
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("def through_widget_and(): ...\n", id="inside-identifier"),
+        pytest.param("validate_widget_factories(root)\n", id="identifier-prefix"),
+        pytest.param("my.widget.load()\n", id="attribute-of-another-name"),
+        pytest.param('"""Loaded safely via widget."""\n', id="prose-sentence-end"),
+        pytest.param("# Built on widget and gadget.\n", id="prose-word"),
+        pytest.param("from mine import widget\n", id="another-packages-widget"),
+        pytest.param("import os, widget\n", id="second-name-in-list"),
+        pytest.param("widgets.load()\n", id="longer-name"),
+        pytest.param('version("widget")\n', id="distribution-name"),
+        pytest.param('argv = ["widget", "install"]\n', id="command-name"),
+        pytest.param('config["tool"]["widget"]\n', id="table-key"),
+        pytest.param('lazy_import("widget_extra")\n', id="importer-longer-name"),
+    ],
+)
+def test_module_replace_reverse_leaves_non_import_widget_alone(text: str) -> None:
+    """Reverse rewrites only spellings that resolve the package, never a word.
+
+    ``import os, widget`` is left bare on purpose: no single rewrite keeps the
+    list's other bindings, and the import refuses the bare name loudly.
+    """
+    reverse = compile_module_replace(before="widget", after="acme.widget")
+
+    assert reverse.apply(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("from acme import gadget, widget\n", id="leaf-in-a-list"),
+        pytest.param("from acme import widget_extra\n", id="leaf-prefix"),
+        pytest.param("my_acme.widget.load()\n", id="suffix-of-identifier"),
+    ],
+)
+def test_module_replace_forward_leaves_unliftable_spellings_alone(text: str) -> None:
+    """Forward lifts only a sole ``from acme import widget``; a list has no bare form."""
+    forward = compile_module_replace(before="acme.widget", after="widget")
+
+    assert forward.apply(text) == text
+
+
+def test_module_replace_reverse_matches_from_the_name_so_longer_rules_win() -> None:
+    """A vendored ``widget.lib.paths`` rule must win over the bare ``widget`` rule.
+
+    The importer keeps the longest match at each position, so every spelling
+    but bare ``import widget`` must start where a submodule rule would.
+    """
+    reverse = compile_module_replace(before="widget", after="acme.widget")
+    text = "from widget.lib.paths import x\nimport widget.lib.paths\n"
+
+    assert [m.start() for m in reverse.pattern.finditer(text)] == [
+        text.index("widget"),
+        text.index("widget", text.index("import widget")),
+    ]
+
+
+def test_module_replace_requires_the_bare_name_in_reverse() -> None:
+    reverse = compile_module_replace(before="widget", after="acme.widget")
+
+    assert reverse.required == "widget"
+
+
+def test_module_replace_lifts_a_package_from_a_nested_parent() -> None:
+    """The lifted ``from`` names the whole parent path, not its first segment."""
+    forward = compile_module_replace(before="acme.internal.widget", after="widget")
+
+    assert forward.required == "acme.internal"
+    assert forward.apply("from acme.internal import widget\n") == "import widget\n"
+    assert forward.apply("from acme import widget\n") == "from acme import widget\n"
 
 
 def test_module_replace_skips_text_without_its_parent() -> None:
