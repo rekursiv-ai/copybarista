@@ -184,15 +184,18 @@ def compile_replace(
 # per-leaf maintenance: ``parent`` and ``leaf`` are split here and each alternative
 # is anchored so an identifier that merely starts with the leaf (``userdirs_fixture``)
 # or ends with the parent (``my_a.b``) is left alone.
-_MODULE_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
+_MODULE_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 
 def compile_module_replace(*, before: str, after: str) -> ReplaceTemplate:
-    """Compile a dotted-module rename that covers every import spelling.
+    """Compile a module rename that covers every import spelling.
+
+    Either side may be a bare top-level package (``widget``) when the other is
+    dotted (``acme.widget``): a sibling that ships under its own name.
 
     Args:
-      before: Dotted source module path (``a.b.c``).
-      after: Dotted public module path (``x.c``).
+      before: Source module path (``a.b.c``), or a bare package.
+      after: Public module path (``x.c``), or a bare package.
 
     Returns:
       template: Compiled template; ``apply`` rewrites the dotted token wherever
@@ -200,16 +203,24 @@ def compile_module_replace(*, before: str, after: str) -> ReplaceTemplate:
         ``c`` inside a comma list or a parenthesised block.
 
     Raises:
-      ConfigError: If either side is not a dotted module path.
+      ConfigError: If either side is not a module path, or neither is dotted.
 
     """
     for label, value in (("before", before), ("after", after)):
         if _MODULE_PATH.fullmatch(value) is None:
             raise ConfigError(
-                f"module replace {label} must be a dotted module path: {value!r}",
+                f"module replace {label} must be a module path: {value!r}",
             )
     before_parent, _, before_leaf = before.rpartition(".")
     after_parent, _, after_leaf = after.rpartition(".")
+    if not before_parent and not after_parent:
+        raise ConfigError(
+            f"module replace needs a dotted path on one side: {before!r} -> {after!r}",
+        )
+    if not before_parent:
+        return _compile_bare_to_dotted(before=before, after=after)
+    if not after_parent:
+        return _compile_dotted_to_bare(before=before, after=after)
     # Two alternatives share one compiled pattern so ``re.sub`` walks the text once.
     # ``names`` absorbs everything between ``import`` and the leaf inside a comma
     # list or an open paren, so the leaf is matched as a whole word wherever it
@@ -342,3 +353,72 @@ def _build_pattern(
         raise ConfigError(
             f"replace regex_groups produce an invalid pattern: {err}",
         ) from err
+
+
+# ``acme.widget`` -> ``widget``. The dotted token is rewritten wherever it stands, and a
+# sole ``from acme import widget`` -- which binds ``widget`` -- becomes ``import
+# widget``, which binds the same name. A list such as ``from acme import a, widget``
+# has no single bare spelling, so it is left for the leak check to report.
+def _compile_dotted_to_bare(*, before: str, after: str) -> ReplaceTemplate:
+    """Compile a rename of a dotted module to a bare top-level package."""
+    parent, _, leaf = before.rpartition(".")
+    escaped = re.escape(before)
+    dotted = rf"(?P<dotted>{escaped})(?<![A-Za-z0-9_.]{escaped})(?![A-Za-z0-9_])"
+    from_form = (
+        rf"(?P<from>from)(?<![A-Za-z0-9_.]from)[ \t]+{re.escape(parent)}"
+        rf"[ \t]+import(?P<gap>[ \t]+){re.escape(leaf)}(?![A-Za-z0-9_]|[ \t]*,)"
+    )
+    dotted_after = _parse(after)
+    from_after = _parse(f"import${{gap}}{after}")
+    return ReplaceTemplate(
+        pattern=re.compile(f"{dotted}|{from_form}"),
+        after_tokens=(*dotted_after, *from_after),
+        alternatives=(("dotted", len(dotted_after)), ("from", len(from_after))),
+        required=parent,
+    )
+
+
+# ``widget`` -> ``acme.widget``. A bare name is also an English word, a distribution
+# name, a command, and a table key, so only the spellings that resolve the package are
+# rewritten: the name an ``import`` or ``from`` statement opens with, an attribute or
+# submodule access (``widget.load``), and the quoted target of an import call
+# (``lazy_import("widget", ...)``). Prose such as "loaded via widget.", an identifier
+# such as ``through_widget``, and ``version("widget")`` stay put. ``import widget``
+# becomes ``import acme.widget``, binding ``acme``, so its attribute uses -- rewritten
+# too -- still resolve. A bare name later in an import list stays bare, and the import
+# refuses it by name.
+def _compile_bare_to_dotted(*, before: str, after: str) -> ReplaceTemplate:
+    """Compile a rename of a bare top-level package to a dotted module."""
+    escaped = re.escape(before)
+    # Every alternative but bare ``import widget`` starts at the name, so a more
+    # specific rule (``widget.lib.paths``) matching from the same position outlasts
+    # this one in the importer's longest-match pass. Bare ``import widget`` is anchored
+    # at the line start: the ``import`` inside ``from mine import widget`` names
+    # another package's member, and no longer rule can match a bare name there.
+    bare = (
+        rf"(?P<bare>^(?P<indent>[ \t]*)import(?P<gap>[ \t]+))"
+        rf"{escaped}(?![A-Za-z0-9_.])"
+    )
+    # ``widget.load`` or ``from widget.sub``; then the ``widget`` of ``from widget
+    # import``, which a formatted file writes with single spaces.
+    access = (
+        rf"(?P<access>(?<![A-Za-z0-9_.]){escaped})"
+        rf"(?:(?=\.[A-Za-z_])|(?<=from {escaped})(?= import(?![A-Za-z0-9_])))"
+    )
+    call = (
+        r"(?P<call>(?<![A-Za-z0-9_])(?:lazy_import|import_module|find_spec)"
+        rf"\([ \t]*(?P<quote>[\"'])){escaped}(?=(?P=quote))"
+    )
+    bare_after = _parse(f"${{indent}}import${{gap}}{after}")
+    access_after = _parse(after)
+    call_after = _parse(f"${{call}}{after}")
+    return ReplaceTemplate(
+        pattern=re.compile(f"{bare}|{access}|{call}", flags=re.MULTILINE),
+        after_tokens=(*bare_after, *access_after, *call_after),
+        alternatives=(
+            ("bare", len(bare_after)),
+            ("access", len(access_after)),
+            ("call", len(call_after)),
+        ),
+        required=before,
+    )

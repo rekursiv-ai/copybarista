@@ -3348,87 +3348,63 @@ def _run_internal_lines_import(
     return destination / "internal/demo/pkg/m.py"
 
 
-def test_merge_import_reconciles_collapse_with_surviving_neighbor(tmp_path: Path):
-    """A collapse merges when a kept neighbor line still ALIGNS to the public text.
+@pytest.mark.parametrize(
+    ("source_module", "public_head_module"),
+    [
+        pytest.param(
+            "def fn(name):\n"
+            "    items = (\n"
+            '        "ITEM_A",\n'
+            '        "SECRET_B",  # copybarista:internal\n'
+            "    )\n"
+            "    return items\n",
+            'def fn(name, *, extra):\n    items = ("ITEM_NEW", "ITEM_A")\n    return items\n',
+            id="collapse-beside-a-surviving-neighbor",
+        ),
+        pytest.param(
+            "def fallbacks(name):\n"
+            "    items = (\n"
+            '        "COMMON",\n'
+            '        "SECRET",  # copybarista:internal\n'
+            "    )\n"
+            "    return items\n",
+            "def fallbacks(name, *, allow):\n"
+            '    picked = ("NEW", "COMMON")\n'
+            "    return [p for p in picked if p in allow]\n",
+            id="trailing-run-after-all-context-rewritten",
+        ),
+    ],
+)
+def test_merge_import_refuses_a_placement_that_breaks_python(
+    tmp_path: Path,
+    source_module: str,
+    public_head_module: str,
+):
+    """A source-only line re-inserted into a rewritten tuple must not land.
 
-    Source has a multi-line tuple whose entries carry ``# copybarista:internal``
-    (stripped on export); a public edit collapses the tuple to one line, reflowing
-    the entry lines past verbatim recognition -- but a bracketing kept line
-    (``return items``) survives unchanged. Diffing the source's exported form
-    against public aligns that surviving line, so the importer re-inserts the
-    stripped line beside its nearest aligned neighbor (right before ``return``).
-    The result re-strips to public head exactly, so re-export reproduces public.
-    Placement is left for human review in the import PR.
+    Source has a multi-line tuple with a ``# copybarista:internal`` entry; public
+    collapses or rewrites the tuple, so the importer can place that entry only
+    beside a surviving neighbor or at the end. The result re-strips to public,
+    so the round-trip check passes -- but the orphaned ``"SECRET",`` line leaves
+    the source unparsable, and an import PR auto-merges. The import refuses and
+    rolls the destination back, leaving the entry for a person to place.
     """
     config = _internal_lines_config(tmp_path)
-    source_module = (
-        "def fn(name):\n"
-        "    items = (\n"
-        '        "ITEM_A",\n'
-        '        "SECRET_B",  # copybarista:internal\n'
-        "    )\n"
-        "    return items\n"
-    )
-    public_head_module = (
-        "def fn(name, *, extra):\n"
-        '    items = ("ITEM_NEW", "ITEM_A")\n'
-        "    return items\n"
-    )
 
-    imported = _run_internal_lines_import(
-        tmp_path=tmp_path,
-        config=config,
-        source_module=source_module,
-        public_head_module=public_head_module,
-    ).read_text(encoding="utf-8")
+    with pytest.raises(
+        ImportRequestError,
+        match=r"^reversing pkg/m\.py broke its Python syntax at line \d+",
+    ):
+        _ = _run_internal_lines_import(
+            tmp_path=tmp_path,
+            config=config,
+            source_module=source_module,
+            public_head_module=public_head_module,
+        )
 
-    # Public rewrite landed AND the source-only internal line survived.
-    assert '"SECRET_B",  # copybarista:internal' in imported
-    assert "extra" in imported
-    assert "ITEM_NEW" in imported
-    # Placement lands on its OWN line -- never spliced into the middle of a
-    # surviving public line.
-    for line in imported.splitlines():
-        if "# copybarista:internal" in line:
-            assert line.lstrip().startswith('"SECRET_B"')
-    # The import's correctness contract: re-export reproduces the public head.
-    transform = load_config(config).transforms[0]
-    assert strip_source_text(imported, transform) == public_head_module
-
-
-def test_merge_import_appends_trailing_run_when_all_context_rewritten(tmp_path: Path):
-    """A trailing run whose whole context was rewritten APPENDS at end, not reject.
-
-    The public rewrite replaces every line of the (only, last) function; the
-    stripped line has no surviving kept line before OR after it. Its position is
-    then unambiguous: nothing survived after it, so it appends at the end. The
-    result re-strips to public head exactly, so re-export reproduces public --
-    placement is left for human review in the import PR.
-    """
-    config = _internal_lines_config(tmp_path)
-    source_module = (
-        "def fallbacks(name):\n"
-        "    items = (\n"
-        '        "COMMON",\n'
-        '        "SECRET",  # copybarista:internal\n'
-        "    )\n"
-        "    return items\n"
-    )
-    public_head_module = (
-        "def fallbacks(name, *, allow):\n"
-        '    picked = ("NEW", "COMMON")\n'
-        "    return [p for p in picked if p in allow]\n"
-    )
-    imported = _run_internal_lines_import(
-        tmp_path=tmp_path,
-        config=config,
-        source_module=source_module,
-        public_head_module=public_head_module,
-    ).read_text(encoding="utf-8")
-
-    assert '"SECRET",  # copybarista:internal' in imported
-    transform = load_config(config).transforms[0]
-    assert strip_source_text(imported, transform) == public_head_module
+    assert (tmp_path / "destination/internal/demo/pkg/m.py").read_text(
+        encoding="utf-8",
+    ) == source_module
 
 
 def test_merge_import_never_jumps_run_backward_into_earlier_scope(tmp_path: Path):
@@ -7018,6 +6994,64 @@ def _write_source(importer: ChangeRequestImporter, text: str) -> Path:
     return target
 
 
+# Public is the source path less its ``ns/`` namespace; by default its text matches
+# the reversed source, as it does whenever no rule rewrote the file.
+def _check(
+    importer: ChangeRequestImporter,
+    target: Path,
+    *,
+    public: str | None = None,
+) -> None:
+    """Run the imported-Python check on ``target``, as an import writing it would."""
+    source = target.relative_to(importer.destination).as_posix()
+    importer._check_imported_python(
+        change=ImportChange(
+            public=source.removeprefix("ns/"),
+            source=source,
+            action="created",
+        ),
+        target=target,
+        public=(
+            target.read_text(encoding="utf-8") if public is None else public
+        ).encode(),
+    )
+
+
+def test_import_refuses_a_reversal_that_breaks_python_syntax(tmp_path: Path) -> None:
+    """A reverse rule matching inside a word turns a parsing file into a broken one.
+
+    Checked whether or not the source has a namespace: the break is the rule's.
+    """
+    importer = _namespaced_importer(tmp_path)
+    target = _write_source(importer, "V = 1\ndef through_ns.dep_and(): ...\n")
+
+    with pytest.raises(
+        ImportRequestError,
+        match=(
+            r"^reversing pkg/m\.py broke its Python syntax at line 2; public and the "
+            r"source before it parse, so a reverse transform or a re-inserted "
+            r"source-only line broke it$"
+        ),
+    ):
+        _check(importer, target, public="V = 1\ndef through_dep_and(): ...\n")
+
+    (tmp_path / "rootless").mkdir()
+    rootless = _importer(tmp_path / "rootless")
+    (rootless.destination / "m.py").write_text("def a.b(): ...\n")
+    with pytest.raises(ImportRequestError, match=r"^reversing m\.py broke"):
+        _check(rootless, rootless.destination / "m.py", public="def ab(): ...\n")
+
+
+def test_import_accepts_a_source_that_did_not_parse_before_it(tmp_path: Path) -> None:
+    """A source fragment that never parsed is not a break the reversal caused."""
+    importer = _namespaced_importer(tmp_path)
+    (importer.source_base / "ns/pkg").mkdir(parents=True)
+    (importer.source_base / "ns/pkg/m.py").write_text('    "kept",\n')
+    target = _write_source(importer, '    "kept",\n    "added",\n')
+
+    _check(importer, target, public='"added",\n')
+
+
 @pytest.mark.parametrize(
     ("text", "name"),
     [
@@ -7067,14 +7101,7 @@ def test_import_refuses_a_bare_import_of_a_source_sibling(
             rf"add a replace transform from `ns\.{name}` to `{name}`$"
         ),
     ):
-        importer._refuse_unmapped_sibling_imports(
-            change=ImportChange(
-                public="pkg/m.py",
-                source="ns/pkg/m.py",
-                action="created",
-            ),
-            target=target,
-        )
+        _check(importer, target)
 
 
 def test_import_refuses_a_bare_sibling_import_in_a_stub(tmp_path: Path) -> None:
@@ -7084,14 +7111,7 @@ def test_import_refuses_a_bare_sibling_import_in_a_stub(tmp_path: Path) -> None:
     stub.write_text("from dep import x\n", encoding="utf-8")
 
     with pytest.raises(ImportRequestError, match=r"^pkg/m\.pyi imports `dep`"):
-        importer._refuse_unmapped_sibling_imports(
-            change=ImportChange(
-                public="pkg/m.pyi",
-                source="ns/pkg/m.pyi",
-                action="created",
-            ),
-            target=stub,
-        )
+        _check(importer, stub)
 
 
 @pytest.mark.parametrize(
@@ -7107,16 +7127,13 @@ def test_import_refuses_a_bare_sibling_import_in_a_stub(tmp_path: Path) -> None:
 def test_import_accepts_every_other_import(tmp_path: Path, text: str) -> None:
     """Only a bare top-level name the source holds under ``ns`` is refused.
 
-    Unparsable text is left to the validation that follows: no lint fix can
-    rewrite it.
+    Text public already failed to parse is left to the validation that follows:
+    reversal did not break it, and no lint fix can rewrite it.
     """
     importer = _namespaced_importer(tmp_path)
     target = _write_source(importer, text)
 
-    importer._refuse_unmapped_sibling_imports(
-        change=ImportChange(public="pkg/m.py", source="ns/pkg/m.py", action="created"),
-        target=target,
-    )
+    _check(importer, target)
 
 
 def test_import_checks_sibling_imports_only_in_python_under_a_package_root(
@@ -7135,23 +7152,14 @@ def test_import_checks_sibling_imports_only_in_python_under_a_package_root(
         # Even a checkout root that is itself a package names no namespace.
         (rootless.destination / "__init__.py").write_text("")
         (rootless.destination / "m.py").write_text("import dep\n")
-        rootless._refuse_unmapped_sibling_imports(
-            change=ImportChange(public="m.py", source="m.py", action="created"),
-            target=rootless.destination / "m.py",
-        )
+        _check(rootless, rootless.destination / "m.py")
 
     (tmp_path / "namespaced").mkdir()
     importer = _namespaced_importer(tmp_path / "namespaced")
     notes = importer.destination / "ns/pkg/notes.md"
-    notes.write_text("import dep\n", encoding="utf-8")
-    importer._refuse_unmapped_sibling_imports(
-        change=ImportChange(
-            public="pkg/notes.md",
-            source="ns/pkg/notes.md",
-            action="created",
-        ),
-        target=notes,
-    )
+    # Neither a bare import nor invalid Python is checked outside a Python file.
+    notes.write_text("import dep\ndef broken(:\n", encoding="utf-8")
+    _check(importer, notes, public="V = 1\n")
 
 
 _UNMAPPED_HEAD = "from dep import x\nV = 1\n"
@@ -7215,6 +7223,41 @@ def test_a_merged_unmapped_sibling_import_fails_before_the_reformat(
     assert (importer.destination / "ns/pkg/m.py").read_text(encoding="utf-8") == (
         "from dep import x\nV = 1\nW = 2\n"
     )
+
+
+def test_a_merged_file_a_reverse_rule_breaks_fails_before_the_reformat(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The merge path checks the merged public text, as the write path checks head."""
+    importer, calls = _reformatting_importer(tmp_path, monkeypatch)
+
+    # Stands in for a reverse rule that matched inside a longer name.
+    def corrupting(
+        self: ChangeRequestImporter,
+        *,
+        public_path: str,
+        source_path: str,
+        merged_public: bytes,
+        ours_public: bytes | None,
+    ) -> bytes:
+        del self, public_path, source_path, ours_public
+        return merged_public.replace(b"through_dep", b"through_ns.dep")
+
+    monkeypatch.setattr(ChangeRequestImporter, "_reverse_changed_lines", corrupting)
+    (importer.public_head / "m.py").write_text(
+        "def through_dep_x(): ...\nV = 1\n",
+        encoding="utf-8",
+    )
+    (importer.public_base / "m.py").write_text("V = 1\n", encoding="utf-8")
+    export = tmp_path / "export"
+    export.mkdir()
+    (export / "m.py").write_text("V = 1\nW = 2\n", encoding="utf-8")
+
+    with pytest.raises(ImportRequestError, match=r"^reversing m\.py broke"):
+        _ = importer._merge_change(change=_UNMAPPED_CHANGE, source_export=export)
+
+    assert calls == []
 
 
 def test_a_public_base_link_is_read_as_a_link(tmp_path: Path):

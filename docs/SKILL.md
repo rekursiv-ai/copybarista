@@ -204,7 +204,10 @@ misses the second. Hand-written twins per leaf are easy to miss, leaving
 a monorepo import in the export. `module = true` with dotted
 `before`/`after` derives every spelling (including the leaf inside a comma list
 or parenthesised block) from one rule and reverses the same way
-(`template.compile_module_replace`).
+(`template.compile_module_replace`). A sibling that ships under its own name
+takes a bare `after` (`acme.treekle` -> `treekle`): never a literal rule over
+Python, whose reverse rewrites every substring (`through_treekle_x` became
+`through_acme.treekle_x`); `package_config_reverse_test.py` gates this.
 
 `inclusive = true` also collapses the blank-line gap the cut leaves
 (`transforms.py:736-739`), so a stripped block does not strand blank

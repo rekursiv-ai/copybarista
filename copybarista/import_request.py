@@ -659,34 +659,57 @@ class ChangeRequestImporter:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(head_data)
         shutil.copymode(public_path, dst=target)
-        self._refuse_unmapped_sibling_imports(change=change, target=target)
+        self._check_imported_python(
+            change=change,
+            target=target,
+            public=public_path.read_bytes(),
+        )
         self._reformat_imported_source(change=change, target=target)
         return change
 
-    # The reformat below runs the source's lint fixes, and those act on what each
-    # import resolves to. Public spells a sibling package bare (``dep``) where the
-    # source spells it under its namespace (``ns.dep``); with no replace
-    # rule mapping the two, the bare name lands unresolved, and a fix keyed to the
-    # source spelling -- ``runtime-evaluated-base-classes`` -- then moves names the
-    # sibling reads at runtime under ``TYPE_CHECKING``. The round-trip check only
-    # sees a diff long after, so refuse here and name the missing rule.
-    def _refuse_unmapped_sibling_imports(
+    # Two defects pass the round-trip check, because the export maps them back to the
+    # public text it compares against, and both are refused here instead.
+    #
+    # A reverse ``replace`` that matches inside a longer word rewrites an identifier
+    # (``through_dep_and`` -> ``through_ns.dep_and``): public parses, the source does
+    # not. Catching the syntax error names the file before it lands.
+    #
+    # The reformat below runs the source's lint fixes, and those act on what each import
+    # resolves to. Public spells a sibling package bare (``dep``) where the source spells
+    # it under its namespace (``ns.dep``); with no replace rule mapping the two, the bare
+    # name lands unresolved, and a fix keyed to the source spelling --
+    # ``runtime-evaluated-base-classes`` -- then moves names the sibling reads at runtime
+    # under ``TYPE_CHECKING``. Refusing names the missing rule.
+    def _check_imported_python(
         self,
         *,
         change: ImportChange,
         target: Path,
+        public: bytes,
     ) -> None:
-        """Raise when a written Python file imports a source module by its bare name."""
+        """Raise when reversal broke a Python file or left a source module bare."""
         if target.suffix not in (".py", ".pyi"):
-            return
-        root = PurePosixPath(self.config.source_root).parts[:1]
-        namespace = self.destination.joinpath(*root)
-        if not root or not (namespace / "__init__.py").is_file():
             return
         try:
             tree = ast.parse(target.read_bytes())
-        except SyntaxError:
-            # Unparsable text is left to validation: no lint fix can rewrite it.
+        except SyntaxError as error:
+            prior = self.source_base / change.source
+            try:
+                _ = ast.parse(public)
+                if prior.is_file():
+                    _ = ast.parse(prior.read_bytes())
+            except SyntaxError:
+                # Public, or the source before this import, was already unparsable:
+                # validation reports it, and reversal did not cause it.
+                return
+            raise ImportRequestError(
+                f"reversing {change.public} broke its Python syntax at line "
+                f"{error.lineno}; public and the source before it parse, so a "
+                "reverse transform or a re-inserted source-only line broke it",
+            ) from error
+        root = PurePosixPath(self.config.source_root).parts[:1]
+        namespace = self.destination.joinpath(*root)
+        if not root or not (namespace / "__init__.py").is_file():
             return
         for name in _imported_top_level_names(tree):
             # A package, namespace package, or module: each imports as ``ns.name``.
@@ -1030,7 +1053,7 @@ class ChangeRequestImporter:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(merged_source)
         shutil.copymode(public_path, dst=target)
-        self._refuse_unmapped_sibling_imports(change=change, target=target)
+        self._check_imported_python(change=change, target=target, public=merged_public)
         self._reformat_imported_source(change=change, target=target)
         return _with_outcome(change, "merged"), conflicted
 

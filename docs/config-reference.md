@@ -314,6 +314,16 @@ module = true
 identifier that merely starts with the leaf (`userdirs_fixture`) or a module
 that merely starts with the parent (`monorepo.libx`) is left alone.
 
+A sibling package that ships under its own name takes a bare `after`
+(`before = "monorepo.treekle"`, `after = "treekle"`). The bare name is also a
+word, a distribution name and a command, so its reverse rewrites only what
+resolves the package: an `import treekle` or `from treekle` statement, an
+attribute or submodule access (`treekle.from_plain`), and the quoted target of
+`lazy_import`, `import_module` or `find_spec`. `through_treekle_x`,
+`version("treekle")` and "loaded via treekle." keep the bare name. Use a
+literal rule for the same rename in non-Python files, such as a
+`python -m treekle` line in YAML.
+
 ### `ruff_format`
 
 Run Ruff fixes and formatting on the staged export tree:
