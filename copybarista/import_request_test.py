@@ -20,6 +20,7 @@ import pytest
 
 from copybarista import import_request, transforms
 from copybarista.cli import main
+from copybarista.commands import CommandResult
 from copybarista.config import (
     FileCopy,
     FileMove,
@@ -57,6 +58,7 @@ from copybarista.import_request import (
     _three_way_merge,
     import_change_request,
 )
+from copybarista.lib.userdirs import cache_dir
 from copybarista.pyproject import PyprojectSource
 from copybarista.transforms import strip_source_text, uncomment_source_text
 from copybarista.transforms_test import biome_lock_is_free
@@ -6863,9 +6865,16 @@ def test_reformat_reruns_biome_on_the_reversed_file(
     calls: list[tuple[list[str], Path | None]] = []
 
     class _Runner:
-        def run(self, argv: list[str], *, check: bool, cwd: Path | None) -> None:
+        def run(
+            self,
+            argv: list[str],
+            *,
+            check: bool,
+            cwd: Path | None,
+        ) -> CommandResult:
             assert check is False
             calls.append((argv, cwd))
+            return CommandResult(returncode=0, stdout="/npx/bin/biome\n", stderr="")
 
     monkeypatch.setattr(import_request, "CommandRunner", _Runner)
     importer = _importer(
@@ -6895,7 +6904,16 @@ def test_reformat_reruns_biome_on_the_reversed_file(
             [
                 "/bin/npx",
                 "--yes",
+                "--package",
                 "@biomejs/biome@2.6.7",
+                "-c",
+                "command -v biome",
+            ],
+            cache_dir() / "rekursiv-ai" / "copybarista",
+        ),
+        (
+            [
+                "/npx/bin/biome",
                 "format",
                 "--write",
                 "--no-errors-on-unmatched",
@@ -6906,16 +6924,23 @@ def test_reformat_reruns_biome_on_the_reversed_file(
     ]
 
 
-def test_reformat_runs_biome_under_the_biome_lock(
+def test_reformat_installs_biome_under_the_biome_lock_and_formats_outside_it(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
     free_while_running: list[bool] = []
 
     class _Runner:
-        def run(self, argv: list[str], *, check: bool, cwd: Path | None) -> None:
+        def run(
+            self,
+            argv: list[str],
+            *,
+            check: bool,
+            cwd: Path | None,
+        ) -> CommandResult:
             del argv, check, cwd
             free_while_running.append(biome_lock_is_free())
+            return CommandResult(returncode=0, stdout="/npx/bin/biome\n", stderr="")
 
     monkeypatch.setattr(import_request, "CommandRunner", _Runner)
     importer = _importer(
@@ -6932,7 +6957,7 @@ def test_reformat_runs_biome_under_the_biome_lock(
         target=importer.destination / "src/a.ts",
     )
 
-    assert free_while_running == [False]
+    assert free_while_running == [False, True]
     assert biome_lock_is_free()
 
 
