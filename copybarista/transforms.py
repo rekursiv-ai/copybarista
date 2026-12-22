@@ -404,8 +404,8 @@ def biome_format(
     Args:
       root: Tree whose ``biome.json`` holds the formatter settings; Biome runs here.
       path: File or directory to format, relative to ``root``.
-      runner: Runs the ``npx`` command.
-      check: Whether a failed Biome run raises.
+      runner: Runs the ``npx`` install and then the installed Biome.
+      check: Whether a failed install or Biome run raises.
 
     Raises:
       TransformError: ``root`` has no ``biome.json`` naming a Biome release.
@@ -431,27 +431,60 @@ def biome_format(
         raise TransformError(
             f"biome_format needs {settings_path} whose $schema names its Biome release",
         )
-    npx = shutil.which("npx") or "npx"
+    biome = _installed_biome(version[1], runner=runner, check=check)
+    if biome is None:
+        return
+    runner.run(
+        [biome, "format", "--write", "--no-errors-on-unmatched", path],
+        check=check,
+        cwd=root,
+    )
+
+
+# Concurrent ``npx`` installs of one package into one cache break each other on Ubuntu
+# 24.04's npm 9.2, which CI installs ("biome: not found"), and one can re-extract Biome
+# while another runs it (ETXTBSY). So installs take turns, and each records the binary
+# it installed; a recorded binary runs with no npm and no lock, since only a finished
+# install records it.
+def _installed_biome(version: str, *, runner: CommandRunner, check: bool) -> str | None:
+    """Return the Biome ``version`` npx installed, installing it first if need be."""
     home = cache_dir() / "rekursiv-ai" / "copybarista"
     home.mkdir(parents=True, exist_ok=True)
-    # Concurrent ``npx`` installs of one package into one cache break each other on
-    # Ubuntu 24.04's npm 9.2, which CI installs ("biome: not found"). Exporting several
-    # packages at once starts several, so this user's runs take turns.
+    record = home / f"biome-{version}.path"
+    if (biome := _recorded_biome(record)) is not None:
+        return biome
     with (home / "biome.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        runner.run(
+        if (biome := _recorded_biome(record)) is not None:
+            return biome
+        installed = runner.run(
             [
-                npx,
+                shutil.which("npx") or "npx",
                 "--yes",
-                f"@biomejs/biome@{version[1]}",
-                "format",
-                "--write",
-                "--no-errors-on-unmatched",
-                path,
+                "--package",
+                f"@biomejs/biome@{version}",
+                "-c",
+                "command -v biome",
             ],
             check=check,
-            cwd=root,
+            cwd=home,
         )
+        if installed.returncode:
+            return None
+        biome = installed.stdout.strip()
+        staged = record.with_name(f"{record.name}.{os.getpid()}")
+        staged.write_bytes(biome.encode())
+        staged.replace(record)
+    return biome
+
+
+def _recorded_biome(record: Path) -> str | None:
+    """Return the Biome binary ``record`` names, if both still exist."""
+    try:
+        biome = record.read_bytes().decode()
+    except FileNotFoundError:
+        return None
+    return biome if Path(biome).is_file() else None
 
 
 def _ruff_format(root: Path, *, path: str, target: Path, runner: CommandRunner) -> None:

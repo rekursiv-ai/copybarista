@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from subprocess import CompletedProcess
-from typing import TYPE_CHECKING
+from threading import Barrier
+from typing import TYPE_CHECKING, override
 
 import fcntl
 import os
@@ -15,7 +17,7 @@ import sys
 import pytest
 
 from copybarista import transforms
-from copybarista.commands import CommandRunner
+from copybarista.commands import CommandResult, CommandRunner
 from copybarista.config import Transform
 from copybarista.errors import ExportError, TransformError
 from copybarista.lib.userdirs import cache_dir
@@ -31,6 +33,7 @@ from copybarista.transforms import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+    from typing import TextIO
 
     from copybarista.globs import Globstar
 
@@ -1488,13 +1491,13 @@ class _Rewriter:
         self._text = text
         self._keep_mtime = keep_mtime
 
-    def run(self, argv: list[str], **_: object) -> object:
+    def run(self, argv: list[str], **_: object) -> CommandResult:
         if "format" in argv and self._path.read_text(encoding="utf-8") != self._text:
             mtime_ns = self._path.stat().st_mtime_ns
             self._path.write_text(self._text, encoding="utf-8")
             if self._keep_mtime:
                 os.utime(self._path, ns=(mtime_ns, mtime_ns))
-        return object()
+        return _INSTALLED
 
 
 @pytest.mark.parametrize(
@@ -1659,10 +1662,12 @@ def test_a_text_transform_leaves_a_symlink_and_its_target_alone(
 
 
 _BIOME_SETTINGS = '{"$schema": "https://biomejs.dev/schemas/2.6.7/schema.json"}\n'
+_BIOME = "/npm/_npx/1/node_modules/.bin/biome"
+_INSTALLED = CommandResult(returncode=0, stdout=f"{_BIOME}\n", stderr="")
 
 
 @pytest.mark.parametrize("npx", ["/usr/bin/npx", None])
-def test_biome_format_runs_the_biome_its_settings_name(
+def test_biome_format_installs_the_biome_its_settings_name_and_runs_it(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     npx: str | None,
@@ -1676,9 +1681,9 @@ def test_biome_format_runs_the_biome_its_settings_name(
             *,
             check: bool = True,
             cwd: Path | None = None,
-        ) -> object:
+        ) -> CommandResult:
             calls.append((argv, check, cwd))
-            return object()
+            return _INSTALLED
 
     monkeypatch.setattr(transforms, "CommandRunner", FakeRunner)
 
@@ -1696,15 +1701,61 @@ def test_biome_format_runs_the_biome_its_settings_name(
             [
                 npx or "npx",
                 "--yes",
+                "--package",
                 "@biomejs/biome@2.6.7",
-                "format",
-                "--write",
-                "--no-errors-on-unmatched",
-                "web",
+                "-c",
+                "command -v biome",
             ],
+            True,
+            cache_dir() / "rekursiv-ai" / "copybarista",
+        ),
+        (
+            [_BIOME, "format", "--write", "--no-errors-on-unmatched", "web"],
             True,
             tmp_path,
         ),
+    ]
+
+
+def test_an_installed_biome_formats_again_with_no_npm_and_no_lock(
+    tmp_path: Path,
+) -> None:
+    biome = tmp_path / "bin" / "biome"
+    biome.parent.mkdir()
+    biome.write_bytes(b"")
+    calls: list[tuple[str, bool]] = []
+
+    class RecordingRunner(CommandRunner):
+        @override
+        def run(
+            self,
+            argv: list[str],
+            *,
+            check: bool = True,
+            cwd: Path | None = None,
+        ) -> CommandResult:
+            del check, cwd
+            calls.append((argv[0], biome_lock_is_free()))
+            return CommandResult(returncode=0, stdout=f"{biome}\n", stderr="")
+
+    (tmp_path / "biome.json").write_text(_BIOME_SETTINGS, encoding="utf-8")
+
+    for _ in range(2):
+        biome_format(tmp_path, path=".", runner=RecordingRunner())
+    biome.unlink()
+    biome.write_bytes(b"")
+    (cache_dir() / "rekursiv-ai" / "copybarista" / "biome-2.6.7.path").write_bytes(
+        b"/gone/biome",
+    )
+    biome_format(tmp_path, path=".", runner=RecordingRunner())
+
+    npx = shutil.which("npx") or "npx"
+    assert calls == [
+        (npx, False),
+        (str(biome), True),
+        (str(biome), True),
+        (npx, False),
+        (str(biome), True),
     ]
 
 
@@ -1723,24 +1774,24 @@ def biome_lock_is_free() -> bool:
 @pytest.mark.parametrize(
     ("transform", "held"),
     [
-        (Transform(id="f", type="biome_format", path="."), True),
-        (Transform(id="f", type="ruff_format", path="."), False),
+        (Transform(id="f", type="biome_format", path="."), [True, False]),
+        (Transform(id="f", type="ruff_format", path="."), [False, False, False]),
     ],
     ids=["biome_format", "ruff_format"],
 )
-def test_only_biome_format_runs_under_the_biome_lock(
+def test_only_the_biome_install_runs_under_the_biome_lock(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     transform: Transform,
-    held: bool,
+    held: list[bool],
 ) -> None:
-    free_while_running: list[bool] = []
+    held_while_running: list[bool] = []
 
     class LockProbingRunner:
-        def run(self, argv: list[str], **_: object) -> object:
+        def run(self, argv: list[str], **_: object) -> CommandResult:
             del argv
-            free_while_running.append(biome_lock_is_free())
-            return object()
+            held_while_running.append(not biome_lock_is_free())
+            return _INSTALLED
 
     monkeypatch.setattr(transforms, "CommandRunner", LockProbingRunner)
     (tmp_path / "biome.json").write_text(_BIOME_SETTINGS, encoding="utf-8")
@@ -1748,7 +1799,46 @@ def test_only_biome_format_runs_under_the_biome_lock(
 
     apply_transforms(tmp_path, (transform,))
 
-    assert set(free_while_running) == {not held}
+    assert held_while_running == held
+    assert biome_lock_is_free()
+
+
+def test_concurrent_biome_formats_run_together_and_installs_take_turns(
+    tmp_path: Path,
+) -> None:
+    """Two formats meet inside Biome; held under the lock, neither would arrive."""
+    formatting = Barrier(2, timeout=5)
+    installs_held: list[bool] = []
+
+    class MeetingRunner(CommandRunner):
+        @override
+        def run(
+            self,
+            argv: list[str],
+            *,
+            check: bool = True,
+            cwd: Path | None = None,
+        ) -> CommandResult:
+            del check, cwd
+            if argv[0] == _BIOME:
+                formatting.wait()
+            else:
+                installs_held.append(not biome_lock_is_free())
+            return _INSTALLED
+
+    roots = (tmp_path / "a", tmp_path / "b")
+    for root in roots:
+        root.mkdir()
+        (root / "biome.json").write_text(_BIOME_SETTINGS, encoding="utf-8")
+    with ThreadPoolExecutor(2) as pool:
+        runs = [
+            pool.submit(biome_format, root, path=".", runner=MeetingRunner())
+            for root in roots
+        ]
+        for run in runs:
+            run.result()
+
+    assert installs_held == [True, True]
     assert biome_lock_is_free()
 
 
@@ -1757,9 +1847,9 @@ def test_biome_format_keeps_its_lock_in_the_user_cache(
     tmp_path: Path,
 ) -> None:
     class FakeRunner:
-        def run(self, argv: list[str], **_: object) -> object:
+        def run(self, argv: list[str], **_: object) -> CommandResult:
             del argv
-            return object()
+            return _INSTALLED
 
     monkeypatch.setattr(transforms, "CommandRunner", FakeRunner)
     (tmp_path / "biome.json").write_text(_BIOME_SETTINGS, encoding="utf-8")
@@ -1772,8 +1862,12 @@ def test_biome_format_keeps_its_lock_in_the_user_cache(
     ) == [
         "rekursiv-ai",
         "rekursiv-ai/copybarista",
+        "rekursiv-ai/copybarista/biome-2.6.7.path",
         "rekursiv-ai/copybarista/biome.lock",
     ]
+    assert (
+        cache_dir() / "rekursiv-ai" / "copybarista" / "biome-2.6.7.path"
+    ).read_bytes() == _BIOME.encode()
 
 
 def test_biome_format_raises_on_a_failed_run_only_when_checked(
@@ -1789,6 +1883,61 @@ def test_biome_format_raises_on_a_failed_run_only_when_checked(
     biome_format(tmp_path, path=".", runner=CommandRunner(), check=False)
     with pytest.raises(ExportError, match="biome failed"):
         biome_format(tmp_path, path=".", runner=CommandRunner())
+    assert list((cache_dir() / "rekursiv-ai" / "copybarista").iterdir()) == [
+        cache_dir() / "rekursiv-ai" / "copybarista" / "biome.lock",
+    ]
+
+
+def test_a_failed_format_after_an_install_raises_only_when_checked(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def format_fails(argv: list[str], **_: object) -> CompletedProcess[str]:
+        if argv[0] == _BIOME:
+            return CompletedProcess(argv, returncode=1, stdout="", stderr="bad js")
+        return CompletedProcess(argv, returncode=0, stdout=f"{_BIOME}\n", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", format_fails)
+    (tmp_path / "biome.json").write_text(_BIOME_SETTINGS, encoding="utf-8")
+
+    biome_format(tmp_path, path=".", runner=CommandRunner(), check=False)
+    with pytest.raises(ExportError, match="bad js"):
+        biome_format(tmp_path, path=".", runner=CommandRunner())
+
+
+def test_an_install_finished_while_waiting_for_the_lock_is_not_repeated(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    biome = tmp_path / "biome"
+    biome.write_bytes(b"")
+    record = cache_dir() / "rekursiv-ai" / "copybarista" / "biome-2.6.7.path"
+    flock = fcntl.flock
+    calls: list[str] = []
+
+    def another_install_finishes_first(lock: TextIO, operation: int) -> None:
+        record.write_bytes(str(biome).encode())
+        flock(lock, operation)
+
+    class RecordingRunner(CommandRunner):
+        @override
+        def run(
+            self,
+            argv: list[str],
+            *,
+            check: bool = True,
+            cwd: Path | None = None,
+        ) -> CommandResult:
+            del check, cwd
+            calls.append(argv[0])
+            return _INSTALLED
+
+    monkeypatch.setattr(fcntl, "flock", another_install_finishes_first)
+    (tmp_path / "biome.json").write_text(_BIOME_SETTINGS, encoding="utf-8")
+
+    biome_format(tmp_path, path=".", runner=RecordingRunner())
+
+    assert calls == [str(biome)]
 
 
 def test_biome_format_reports_the_files_biome_rewrote(
@@ -1853,8 +2002,10 @@ def test_biome_format_reports_a_failed_biome_run(
     tmp_path: Path,
 ) -> None:
     class FailingRunner:
-        def run(self, argv: list[str], **_: object) -> object:
-            raise ExportError(f"{argv[3]} exited 1")
+        def run(self, argv: list[str], **_: object) -> CommandResult:
+            if argv[0] == _BIOME:
+                raise ExportError(f"{argv[1]} exited 1")
+            return _INSTALLED
 
     monkeypatch.setattr(transforms, "CommandRunner", FailingRunner)
     (tmp_path / "biome.json").write_text(_BIOME_SETTINGS, encoding="utf-8")
