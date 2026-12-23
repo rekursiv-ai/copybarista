@@ -354,8 +354,13 @@ def test_parse_rejects_malformed_toml(text: str):
 
 # The tree, not git: mutation testing runs the suite in a copy with no repository.
 def _real_files() -> list[Path]:
-    deltas = sorted(_ROOT.glob("loop/**/.export/pyproject.delta.toml"))
-    return [_ROOT / "pyproject.toml", *deltas, *sorted(_ROOT.glob("ops/**/*.toml"))]
+    configs = sorted(_ROOT.glob("loop/**/copy.barista.toml"))
+    projects = [path.with_name("pyproject.toml") for path in configs]
+    return [
+        _ROOT / "pyproject.toml",
+        *(path for path in projects if path.is_file()),
+        *sorted(_ROOT.glob("ops/**/*.toml")),
+    ]
 
 
 def _parent_name(path: Path) -> str:

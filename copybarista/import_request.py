@@ -23,8 +23,6 @@ import sys
 import tempfile
 import tomllib
 
-from treekle import ReadError
-
 from copybarista.commands import CommandRunner
 from copybarista.config import (
     FORMAT_TRANSFORMS,
@@ -298,10 +296,10 @@ class PathMapper:
         if exported_source:
             return exported_source
         source = self._unrendered_source_path(source_public_path, action=action)
-        # Export withholds the delta from every selection, so no public path is it.
-        if not source or (
-            self.config.files.pyproject
-            and PurePosixPath(source) == PurePosixPath(self.config.files.pyproject)
+        # Export withholds the project file, so no public path is it.
+        if (
+            not source
+            or PurePosixPath(source).as_posix() == self.config.files.pyproject
         ):
             raise ImportRequestError(
                 f"Public path is excluded or unmapped: {public_path}",
@@ -846,25 +844,25 @@ class ChangeRequestImporter:
         return None
 
     def _is_pyproject(self, change: ImportChange) -> bool:
-        """Return whether ``change`` edits the root ``pyproject.toml`` rendered from a delta."""
+        """Return whether ``change`` edits the root ``pyproject.toml`` the export renders."""
         return bool(self.config.files.pyproject) and change.source == (
             self.config.files.pyproject
         )
 
+    def _pyproject_source(self) -> PyprojectSource:
+        """Return the destination's two sides of the rendered ``pyproject.toml``."""
+        return PyprojectSource.load(self.config.files, source_ref=self.destination)
+
     def _fold_pyproject(self, public: bytes) -> bytes:
-        """Return the delta that renders ``public`` from the destination's base."""
+        """Return the project file that renders ``public``."""
         try:
-            source = PyprojectSource.load(
-                self.destination / self.config.files.pyproject,
-                source_ref=self.destination,
-            )
-            return source.fold(public.decode()).encode()
-        except (OSError, UnicodeDecodeError, DeltaError, ReadError) as err:
+            return self._pyproject_source().fold(public.decode()).project.encode()
+        except (OSError, UnicodeDecodeError, DeltaError) as err:
             raise ImportRequestError(
                 f"Cannot fold public pyproject.toml into {self.config.files.pyproject}: {err}",
             ) from err
 
-    # A delta has no public form to three-way merge, and lines are the wrong unit: a
+    # A project file has no public form to three-way merge, and lines are the wrong unit: a
     # comment the source added beside an edited key conflicts by line though neither
     # side touched the other's. The public edit is replayed key by key onto the current
     # render instead, so drift on either side survives; only a value both changed
@@ -877,7 +875,7 @@ class ChangeRequestImporter:
         ours: bytes,
         head: bytes,
     ) -> tuple[ImportChange, bool]:
-        """Reconcile a public ``pyproject.toml`` edit with the delta it renders from."""
+        """Reconcile a public ``pyproject.toml`` edit with the project file."""
         # Bytes: only an identical file skips the fold, so a comment edit always
         # reaches the fold that rejects it.
         if ours == head:
@@ -887,22 +885,19 @@ class ChangeRequestImporter:
         # contribution not yet re-exported) is not drift.
         clean = _same_render(ours, base)
         try:
-            source = PyprojectSource.load(
-                self.destination / self.config.files.pyproject,
-                source_ref=self.destination,
-            )
-            delta = (
+            source = self._pyproject_source()
+            folded = (
                 source.fold(head.decode())
                 if clean
                 else source.merge(base=base.decode(), head=head.decode())
             )
         except DeltaConflictError:
             return _with_outcome(change, "merged"), True
-        except (OSError, UnicodeDecodeError, DeltaError, ReadError) as err:
+        except (OSError, UnicodeDecodeError, DeltaError) as err:
             raise ImportRequestError(
                 f"Cannot fold public pyproject.toml into {self.config.files.pyproject}: {err}",
             ) from err
-        target.write_bytes(delta.encode())
+        target.write_bytes(folded.project.encode())
         return _with_outcome(change, "applied" if clean else "merged"), False
 
     def _public_base_bytes(self, public_path: str) -> bytes:
@@ -1510,7 +1505,7 @@ class ChangeRequestImporter:
                     source_root=self.destination,
                     source_export=Path(exported),
                 )
-                # A delta folds public's edit key by key, so it is carried by key.
+                # The project file takes public's edit key by key, so it is carried by key.
                 carried = (
                     _carries_pyproject_change
                     if change.path == "pyproject.toml" and self.config.files.pyproject
@@ -1546,7 +1541,7 @@ class ChangeRequestImporter:
         return TreeSnapshot.from_root(destination)
 
     # A rendered ``pyproject.toml`` is compared by content: folding a public edit
-    # into the delta re-renders it in the renderer's own spelling, so a hand-
+    # into the project file re-renders it in the renderer's own spelling, so a hand-
     # formatted contribution never reproduces byte for byte. Both checks, the public
     # base before the import and the public head after it, share this one rule.
     def _reproduces(self, exported: TreeSnapshot, public: TreeSnapshot) -> bool:

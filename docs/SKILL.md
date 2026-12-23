@@ -47,11 +47,11 @@ from vendored code.
 
 The monorepo hides the dependency: both sides resolve from the worktree. The
 export does not. For a consumer using git-backed sibling dependencies and
-PyPI releases, check THREE coupled locations (paths below are examples):
+PyPI releases, check THREE coupled files (paths below are examples):
 
 | File | Edit |
 |---|---|
-| `.export/pyproject.delta.toml` | floor in `project.dependencies` + git source in `[tool.uv.sources]` |
+| `pyproject.toml` | floor in `project.dependencies` + git source in the `external` block's `[tool.uv.sources]` |
 | `copybarista.sync.toml` | wheel smoke gets `--with "<sibling> @ git+https://github.com/example-org/<sibling>"` |
 | `.export/.github/workflows/publish-pypi.yml` | a step resolving the wheel against PyPI ALONE |
 
@@ -108,7 +108,7 @@ tree, never the source checkout:
 2. `files.moves` relocate within the tree
 3. `files.copy` pull in paths from OUTSIDE `source_root` (repo-relative)
 4. `files.write` emit generated files; `files.pyproject` renders the root
-   `pyproject.toml` from its delta
+   `pyproject.toml` from the package's own and the root's
 5. `transforms` apply **in config order** (`transforms.py:63-71`)
 6. `leak_check` runs LAST, on the transformed tree (`workflow.py:140`)
 
@@ -151,8 +151,20 @@ Inspect these four settings; they are not inferable from a rule you copy:
 
 A package can keep public repo metadata (`.github/workflows/`, `SECURITY.md`)
 in `<source_root>/.export/`. Its `pyproject.toml` is not stored: `[files.pyproject]`
-renders it from `.export/pyproject.delta.toml` plus the root `pyproject.toml`,
-and import folds a public edit of it back into the delta. No `uv.lock` is
+merges two plain files, the second winning key by key:
+
+1. `base`, the root `pyproject.toml`: tool settings and groups every package ships.
+2. `project`, the package's own `<source_root>/pyproject.toml`: its metadata,
+   dependencies, extras, scripts, own groups, and build tables.
+
+Both use the marker families below: `internal` never ships, and `external` is a
+comment here that ships uncommented. A package states a checker setting that only
+its public file needs in an `external` block, never live: ruff and pytest stop at
+the nearest file that has their table, so a live `[tool.ruff]` in the package's file
+would hide the root's.
+
+Import writes a public edit back into 2 when that file states the key live, or when
+the key is new. It refuses an edit to a shared or `external` setting. No `uv.lock` is
 stored either; the export relocks from the source checkout's root lock.
 Inspect the config to confirm that transforms leave it verbatim.
 Two coupled entries stage it at the export root:
@@ -169,9 +181,9 @@ use_default_python_excludes = true
 Drop the exclude and the sweep ALSO stages it under the package prefix, so the
 tree double-ships. Check for a `leak_check.forbidden_path` on
 `"**/.export/**"`; without it, the duplication can pass silently.
-When this convention is used, sibling-dependency edits target
-`.export/pyproject.delta.toml`, not a transform. The export withholds the delta
-from every selection and copy on its own, so no exclude names it.
+When this convention is used, sibling-dependency edits target the package's own
+`pyproject.toml`, not a transform. The export withholds it from every selection and
+copy on its own, so no exclude names it.
 
 ## Transform types
 

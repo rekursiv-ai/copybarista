@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+import re
 import textwrap
 import tomllib
 
@@ -11,8 +12,7 @@ from treekle import from_plain
 import pytest
 
 from copybarista import pyproject
-from copybarista.config import load_config
-from copybarista.delta_derive import derive
+from copybarista.config import FileSelection, load_config
 from copybarista.delta_render import DeltaError, render
 from copybarista.pyproject import (
     DeltaConflictError,
@@ -106,45 +106,10 @@ def test_render_adds_a_key_above_the_table_trailing_comments():
     )
 
 
-@pytest.mark.parametrize(
-    ("base", "target"),
-    [
-        ("[t]\na = 1\nc = 3\n", "[t]\na = 1\nb = 2\nc = 3\n"),
-        ("[t]\na = 1\nc = 3\n", "[t]\nb = 2\na = 1\nc = 3\n"),
-        ("[t]\na = 1\nc = 3\n", "[t]\na = 1\nb = 2\nx = 0\nc = 3\n"),
-        (
-            "[t]\na = 1  # Why a.\nc = 3\n",
-            "[t]\na = 1  # Why a.\n# About b.\nb = 2\nc = 3\n",
-        ),
-        ("[t]\na = 1\nc = 3\n", "[t]\na = 1\nc = 3\nd = 4\n"),
-    ],
-)
-def test_derive_adds_a_key_where_the_target_has_it(base: str, target: str):
-    """A key added mid-table lands there, without restating any key it follows."""
-    delta = derive(_doc(base), _doc(target))
-    assert "a = 1" not in delta
-    assert render(_doc(base), _doc(delta)) == target
-
-
 def test_render_replacing_a_key_keeps_the_comment_above_the_next_header():
     base = _doc("[t]\na = 1\n# About u.\n\n[u]\nb = 2\n")
     out = render(base, _doc("[t]\n# New lead.\na = 9\n"))
     assert out == "[t]\n# New lead.\na = 9\n# About u.\n\n[u]\nb = 2\n"
-
-
-@pytest.mark.parametrize(
-    "target",
-    [
-        "[t]\na = 1\nb = false  # Why b.\n",
-        "[t]\na = 1\n\n# About c.\n[c]\nz = 3\n",
-        "[t]\na = 1\n\n# About idx.\n[[t.idx]]\nn = 1\n",
-    ],
-)
-def test_derive_carries_every_comment(target: str):
-    base = _doc("[t]\na = 1\n")
-    out = render(base, derive(base, _doc(target)))
-    assert _plain(out) == _plain(_doc(target))
-    assert out == target
 
 
 def test_render_deleting_a_key_keeps_comments_a_blank_line_separates():
@@ -158,204 +123,6 @@ def test_render_adds_a_key_above_trailing_comments_after_a_deleted_key():
     base = _doc("[t]\na = 1\nx = 2\n# About u.\n\n[u]\nb = 2\n")
     out = render(base, _doc('[t]\n"!x" = true\nc = 3\n'))
     assert out == "[t]\na = 1\nc = 3\n# About u.\n\n[u]\nb = 2\n"
-
-
-@pytest.mark.parametrize(
-    "target",
-    [
-        'a = [\n    "x",\n    "y",\n]\n',
-        'a = [\n    "x",\n    # About y.\n    "y",\n]\n',
-        'a = [\n    "x",\n    # Other.\n    "y",\n]\n',
-        'a = [\n    "x",\n]\n',
-        "a = 1  # Why.\n",
-    ],
-)
-def test_derive_carries_comments_inside_values(target: str):
-    base = _doc('a = [\n    "x",\n    # About y.\n    "y",\n    "z",\n]\n')
-    _assert_round_trip(base, target)
-
-
-@pytest.mark.parametrize(
-    "target",
-    [
-        '[project]\nname = "p"\nv = 1\n\n[g]\nk = 1\n\n[project.urls]\nH = "h"\n',
-        '[project]\nname = "p"\n# Why v.\nv = 2\n\n[g]\nk = 1\n\n[project.urls]\nH = "h"\n',
-    ],
-)
-def test_derive_carries_comments_in_an_out_of_order_table(target: str):
-    base = _doc(
-        '[project]\nname = "p"\n# About v.\nv = 1\n\n[g]\nk = 1\n\n[project.urls]\nH = "h"\n',
-    )
-    _assert_round_trip(base, target)
-
-
-@pytest.mark.parametrize(
-    "target",
-    ["[t]\na = 1\n\n# About u.\n[u]\nb = 2\n", "[t]\na = 1\n\n# Other.\n[u]\nb = 2\n"],
-)
-def test_derive_carries_a_header_comment_of_a_shared_table(target: str):
-    _assert_round_trip(_doc("[t]\na = 1\n\n[u]\nb = 2\n"), target)
-
-
-@pytest.mark.parametrize(
-    "target",
-    ["# Top.\n\n[t]\na = 2\n", "# Changed.\n\n[t]\na = 2\n# End.\n", "[t]\na = 2\n"],
-)
-def test_derive_carries_the_header_and_footer_comments(target: str):
-    _assert_round_trip(_doc("# Top.\n\n[t]\na = 1\n\n# End.\n"), target)
-
-
-def test_derive_carries_a_lead_into_a_super_table():
-    base = _doc("[tool.b]\nx = 1\n")
-    target = "[tool.a]\ny = 2\n\n# About b.\n[tool.b]\nx = 1\n"
-    _assert_round_trip(base, target)
-    out = render(base, derive(base, _doc(target)))
-    assert "[tool]" not in out
-
-
-@pytest.mark.parametrize(
-    "target",
-    [
-        '[t]\na = [1]\n"-a" = [1]\n',
-        '[t]\na = 1\n"!a" = true\n',
-        '[t]\n"+b" = ["x"]\n',
-        '[t]\n"=c" = 1\n',
-    ],
-)
-def test_derive_escapes_a_key_spelled_like_an_operator(target: str):
-    _assert_round_trip(_doc("[t]\na = [1]\n"), target)
-
-
-@pytest.mark.parametrize(
-    "target",
-    ['a = ["x", "y", "x"]\n', 'a = ["x", "x", "y"]\n', 'a = ["y"]\n'],
-)
-def test_derive_counts_repeated_entries(target: str):
-    _assert_round_trip(_doc('a = ["x", "y"]\n'), target)
-
-
-@pytest.mark.parametrize(
-    ("target", "delta"),
-    [
-        ("[[i]]\nn = 1\n\n[[i]]\nn = 3\n", {"-i": [{"n": 2}], "+i": [{"n": 3}]}),
-        ("[[i]]\nn = 2\n\n[[i]]\nn = 1\n", {"i": [{"n": 2}, {"n": 1}]}),
-        ("[[i]]\nn = 1\n\n[[i]]\nn = 1\n", {"i": [{"n": 1}, {"n": 1}]}),
-        ("[[i]]\nn = 1\n", {"-i": [{"n": 2}]}),
-    ],
-)
-def test_derive_edits_an_array_of_tables(target: str, delta: dict[str, object]):
-    base = _doc("[[i]]\nn = 1\n\n[[i]]\nn = 2\n")
-    derived = derive(base, _doc(target))
-    assert _plain(derived) == delta
-    _assert_round_trip(base, target)
-
-
-@pytest.mark.parametrize(
-    "target",
-    [
-        "# About u.\n[u]\nb = 2\n\n[[i]]\nn = 3\n",
-        "[t]\na = 1\n\n# About u.\n[t.u]\nb = 2\n",
-        "[a]\nx = 1\n\n# About t.\n[tool.t]\ny = 1\n\n[[i]]\nn = 2\n\n[[i]]\nn = 3\n",
-    ],
-)
-def test_derive_and_render_leave_their_inputs_untouched(target: str):
-    base = _doc("[[i]]\nn = 1\n")
-    target_doc = _doc(target)
-    before = (base, target_doc)
-    delta = derive(base, target_doc)
-    delta_text = delta
-    render(base, delta)
-    assert (base, target_doc) == before
-    assert delta == delta_text
-
-
-@pytest.mark.parametrize(
-    "target",
-    ["[t]\na = 1\n\n# About u.\n[u]\nb = 2\n", "[t]\na = 1\n# About u.\n[u]\nb = 2\n"],
-)
-def test_derive_adds_a_table_with_its_own_comment_once(target: str):
-    out = render(_doc("[t]\na = 1\n"), derive(_doc("[t]\na = 1\n"), _doc(target)))
-    assert out.count("# About u.") == 1
-    assert out.index("# About u.") < out.index("[u]")
-    assert "\n\n\n" not in out
-
-
-@pytest.mark.parametrize(
-    "target",
-    [
-        "[a]\nx = 1\n\n# New.\n[tool.b]\ny = 1\n",
-        "[a]\nx = 1\n\n# New.\n[tool.b]\ny = 1\n\n# About c.\n[tool.c]\nz = 1\n",
-        "[a]\nx = 1\n\n# New.\n[tool.b]\ny = 1\n\n[tool.c]\nz = 1\n",
-    ],
-)
-def test_derive_replaces_a_header_comment_under_a_super_table(target: str):
-    base = _doc("[a]\nx = 1\n\n# About b.\n[tool.b]\ny = 1\n")
-    _assert_round_trip(base, target)
-    out = render(base, derive(base, _doc(target)))
-    assert "\n\n\n" not in out
-
-
-@pytest.mark.parametrize(
-    ("base", "target"),
-    [
-        # A new table copied whole must not take the next header's comment along.
-        ("[u]\nb = 1\n", "[t]\na = 1\n\n# About u.\n[u]\nb = 1\n"),
-        (
-            "[[i]]\nn = 1\n\n[u]\nb = 1\n",
-            "[[i]]\nn = 1\n\n[[i]]\nn = 2\n\n# About u.\n[u]\nb = 1\n",
-        ),
-        (
-            "[[i]]\nn = 1\n\n[[i]]\nn = 2\n\n[u]\nb = 1\n",
-            "[[i]]\nn = 2\n\n[[i]]\nn = 1\n\n# About u.\n[u]\nb = 1\n",
-        ),
-        # A new first header under a super table the delta already writes into.
-        ("[tool.c]\nz = 1\n", "# About b.\n[tool.b]\ny = 1\n"),
-        ("[tool.c]\nz = 1\n", "\n# About b.\n[tool.b]\ny = 1\n"),
-    ],
-)
-def test_derive_gives_each_header_comment_exactly_one_owner(base: str, target: str):
-    _assert_round_trip(_doc(base), target)
-    delta = derive(_doc(base), _doc(target))
-    out = render(_doc(base), delta)
-    for header in ("[u]", "[tool.b]"):
-        if header in target:
-            comment = target[: target.index(header)].rstrip("\n").rsplit("\n", 1)[-1]
-            assert out[: out.index(header)].rstrip("\n").endswith(comment)
-
-
-def test_derive_adds_a_header_under_a_super_table_exactly():
-    base = _doc("[tool.a]\nx = 1\n")
-    target = "[tool.a]\nx = 1\n\n# About b.\n[tool.b]\ny = 1\n"
-    delta = derive(base, _doc(target))
-    assert render(base, delta) == target
-
-
-def test_derive_clears_a_header_comment_under_a_super_table():
-    base = _doc("[a]\nx = 1\n\n# About b.\n[tool.b]\ny = 1\n")
-    _assert_round_trip(base, "[a]\nx = 1\n\n[tool.b]\ny = 2\n")
-
-
-def test_rendered_pyproject_and_inputs_follow_the_config(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text("a = 1\n")
-    (tmp_path / "shared.delta.toml").write_text("")
-    delta = _delta(tmp_path, body="a = 2\n", extends=("shared.delta.toml",))
-    config = tmp_path / "copy.barista.toml"
-    head = (
-        '[workflow]\nname = "d"\nmode = "squash"\nsource_root = "pkg"\n'
-        '\n[files]\ninclude = ["**"]\n'
-    )
-    config.write_text(head)
-    assert rendered_pyproject(config, source_ref=tmp_path) == ""
-    assert pyproject_inputs(config, source_ref=tmp_path) == ()
-    relative = delta.relative_to(tmp_path).as_posix()
-    config.write_text(f'{head}\n[files.pyproject]\ndelta = "{relative}"\n')
-    assert load_config(config).files.pyproject == relative
-    assert rendered_pyproject(config, source_ref=tmp_path) == "a = 2\n"
-    assert pyproject_inputs(config, source_ref=tmp_path) == (
-        relative,
-        "pyproject.toml",
-        "shared.delta.toml",
-    )
 
 
 def test_render_rejects_removing_from_an_absent_list():
@@ -393,25 +160,6 @@ def test_render_edits_both_parts_of_a_top_level_out_of_order_table():
 
 
 @pytest.mark.parametrize(
-    ("base", "target"),
-    [
-        ("a = 1\n", "# C.\na.b = 1\n"),
-        ("a.b = 1\n", "# C.\na.b = 2\n"),
-        ("[t]\na.b = 1\n", "[t]\n# C.\na.b = 1\nz = 2\n"),
-        ("[tool.a.b]\nc = 1\n", "[tool]\nx.y = 1\n\n[tool.a]\nb = 1\n"),
-    ],
-)
-def test_derive_carries_comments_above_dotted_keys(base: str, target: str):
-    _assert_round_trip(_doc(base), target)
-
-
-@pytest.mark.parametrize("target", ["[a]\nb = 2\n", "a.b = 2\n"])
-def test_derive_writes_no_clear_where_neither_side_has_a_comment(target: str):
-    assert "#" not in derive(_doc("a = 1\n"), _doc(target))
-    _assert_round_trip(_doc("z = 0\n# About a.\na = 1\n"), f"z = 0\n{target}")
-
-
-@pytest.mark.parametrize(
     ("base", "delta"),
     [
         ("[a]\nx = 1\n\n# About b.\n[b]\ny = 1\n", '"!a" = true\n'),
@@ -427,23 +175,6 @@ def test_derive_writes_no_clear_where_neither_side_has_a_comment(target: str):
 )
 def test_render_removing_a_table_keeps_the_next_header_comment(base: str, delta: str):
     assert "# About b.\n[b]" in render(_doc(base), _doc(delta))
-
-
-def test_derive_carries_a_preamble_edit_beside_a_top_level_deletion():
-    base = _doc("# Top.\n\n[a]\nx = 1\n\n[b]\ny = 1\n")
-    _assert_round_trip(base, "# New top.\n\n[b]\ny = 1\n")
-
-
-def test_derive_carries_an_added_empty_table():
-    _assert_round_trip(_doc("[a]\nx = 1\n"), "[a]\nx = 1\n\n[e]\n")
-
-
-@pytest.mark.parametrize(
-    "target",
-    ["[t]\n#\na = 2\n", "[t]\n#\na = 1\n", "#\n\n[t]\na = 1\n"],
-)
-def test_derive_keeps_a_bare_hash_comment_line(target: str):
-    _assert_round_trip(_doc("[t]\na = 1\n"), target)
 
 
 _OWNED_BASE = """\
@@ -512,12 +243,6 @@ def test_render_removes_only_the_comments_an_edit_owns(name: str):
     assert out.startswith("# Preamble.\n")
 
 
-@pytest.mark.parametrize("name", list(_OWNED_EDITS))
-def test_derive_reproduces_every_owned_edit(name: str):
-    target = render(_doc(_OWNED_BASE), _doc(_OWNED_EDITS[name][0]))
-    _assert_round_trip(_doc(_OWNED_BASE), target)
-
-
 @pytest.mark.parametrize(
     "delta",
     ["[t]\nb = 2\n", "[t.u]\nc = 3\n", '[t]\n"+l" = [1]\n', "[t]\na = 9\n"],
@@ -551,77 +276,6 @@ def test_render_keeps_a_section_comment_the_blank_lines_set_apart(delta: str):
     assert "\n# About the rest.\n\n[t.h]" in out
 
 
-def test_derive_keeps_the_preamble_above_a_split_table_once():
-    base = _doc(
-        "# Top.\n\n[project]\nx = 1\n\n[other]\nz = 1\n\n[project.urls]\nu = 1\n",
-    )
-    target = "# Top.\n# More.\n\n[project]\nx = 1\n\n[other]\nz = 1\n\n[project.urls]\nu = 1\n"
-    delta = derive(base, _doc(target))
-    assert delta == "# Top.\n# More.\n\n"
-    assert render(base, _doc(delta)) == target
-
-
-def test_derive_adds_a_table_without_restating_the_commented_rest():
-    base = _doc("[[i]]\n# About.\nx = 1\n")
-    target = "[[i]]\n# About.\nx = 1\n\n[[i]]\nx = 2\n"
-    delta = derive(base, _doc(target))
-    assert _plain(delta) == {"+i": [{"x": 2}]}
-    assert render(base, _doc(delta)) == target
-
-
-def test_derive_replaces_reordered_tables_without_restating_their_lead():
-    base = _doc("# About i.\n[[i]]\nx = 1\n\n[[i]]\nx = 2\n")
-    target = "# About i.\n[[i]]\nx = 2\n\n[[i]]\nx = 1\n"
-    delta = derive(base, _doc(target))
-    assert "# About i." not in delta
-    assert render(base, _doc(delta)) == target
-
-
-def test_derive_clears_a_footer_below_tables_it_extends():
-    _assert_round_trip(_doc("[[i]]\nx = 1\n\n# F.\n"), "[[i]]\nx = 1\n\n[[i]]\nx = 2\n")
-
-
-@pytest.mark.parametrize(
-    ("base", "target"),
-    [
-        ("[t.w]\nx = 1\n", "[t.w]\nx = 1\n\n[t.w.h.c]\np = 1\n"),
-        (
-            "[a]\nk = 1\n\n# Shared.\n\n[t.w]\nx = 1\n",
-            "[a]\nk = 2\n\n# Shared.\n\n# Own.\n[t.w]\nx = 1\n",
-        ),
-    ],
-)
-def test_derive_then_render_keeps_the_target_byte_for_byte(base: str, target: str):
-    delta = derive(_doc(base), _doc(target))
-    assert render(_doc(base), _doc(delta)) == target
-
-
-@pytest.mark.parametrize(
-    ("base", "target"),
-    [
-        ("a = 1\n", "a = 1  # Why.\n"),
-        ("a = 1  # Old.\n", "a = 1  # New.\n"),
-        ("a = 1  # Old.\n", "a = 1\n"),
-        ('[t]\nn = "x"\n', '[t]\nn = "x"  # Why.\n'),
-        ("a = [1]\n", "a = [1]  # Why.\n"),
-        ("a = {x = 1}\n", "a = {x = 1}  # Why.\n"),
-        ("[a]\nx = 1\n", "[a]  # Why.\nx = 1\n"),
-        ("[a]  # Old.\nx = 1\n", "[a]  # New.\nx = 1\n"),
-        ("[a]  # Old.\nx = 1\n", "[a]\nx = 1\n"),
-    ],
-)
-def test_derive_carries_a_trailing_comment_edit(base: str, target: str):
-    delta = derive(_doc(base), _doc(target))
-    assert render(_doc(base), _doc(delta)) == target
-
-
-def test_derive_keeps_a_table_the_target_empties_in_place():
-    base = "[a]\nx = 1\ny = 2\n\n[b]\nz = 3\n"
-    target = "[a]\n\n[b]\nz = 3\n"
-    delta = derive(_doc(base), _doc(target))
-    assert render(_doc(base), _doc(delta)) == target
-
-
 def test_render_replaces_a_table_whole_when_the_delta_also_deletes_it():
     base = _doc("# About a.\n[a]\nx = 1\n\n[b]\nz = 3\n")
     delta = _doc('"!a" = true\n\n[a]\nk = 9\n')
@@ -653,29 +307,8 @@ def test_render_appends_to_a_list_with_no_closing_line():
     assert out == 'a = ["x", "y"]'
 
 
-def test_fold_rejects_a_public_settings_table(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text("a = 1\n")
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
-    with pytest.raises(DeltaError, match=r"\[pyproject\]"):
-        source.fold('a = 1\n\n[pyproject]\nbase = "other.toml"\n')
-
-
-def test_source_load_reports_malformed_toml_as_a_delta_error(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text("a = 1\n")
-    delta = _delta(tmp_path, body="b = [\n")
-    with pytest.raises(DeltaError, match=r"pyproject\.delta\.toml"):
-        PyprojectSource.load(delta, source_ref=tmp_path)
-
-
-def test_source_load_reports_a_non_utf8_file_as_a_delta_error(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_bytes(b'a = "\xff"\n')
-    with pytest.raises(DeltaError, match=r"pyproject\.toml"):
-        PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
-
-
-def test_fold_reports_malformed_public_toml_as_a_delta_error(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text("a = 1\n")
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
+def test_fold_reports_malformed_public_toml_as_a_delta_error():
+    source = PyprojectSource(shared="", project="a = 1\n")
     with pytest.raises(DeltaError, match="public"):
         source.fold("a = [\n")
 
@@ -795,20 +428,6 @@ def test_render_replaces_a_value_together_with_its_leading_comment():
     assert "# Kept." in text
 
 
-@pytest.mark.parametrize(
-    ("before", "after"),
-    [("# Old.\n", "# New.\n"), ("# Old.\n", ""), ("", "# New.\n")],
-)
-def test_derive_carries_comment_only_edits(before: str, after: str):
-    base = _doc(f"[t]\nk = 0\n{before}a = 1\nb = 2\n")
-    target = _doc(f"[t]\nk = 0\n{after}a = 1\nb = 2\n")
-    delta = derive(base, target)
-    text = render(base, delta)
-    assert _plain(text) == _plain(target)
-    assert ("# Old." in text) == ("Old" in after)
-    assert ("# New." in text) == ("New" in after)
-
-
 def test_render_edits_an_out_of_order_table():
     base = _doc(
         """
@@ -851,11 +470,6 @@ def test_render_appends_and_removes_tables_in_an_array():
     }
 
 
-def test_render_ignores_the_settings_table():
-    delta = _doc('[pyproject]\nbase = "../pyproject.toml"\n')
-    assert _plain(render(_doc("a = 1\n"), delta)) == {"a": 1}
-
-
 def test_render_rejects_removing_an_absent_entry():
     # Named as the delta spells it.
     with pytest.raises(DeltaError, match="removes \"z\" from 'a'"):
@@ -868,114 +482,19 @@ def test_render_rejects_removing_an_absent_key():
 
 
 @pytest.mark.parametrize(
-    "target",
-    [
-        'a = ["x", "y", "z"]\nb = 2\n[t]\nk = 1\n',
-        'a = ["y"]\nb = 2\n[t]\nk = 1\n',
-        'a = ["x", "y", "w"]\nb = 2\n[t]\nk = 1\n',
-        'a = ["z", "y", "x"]\nb = 3\n[t]\nk = 1\nnew = [1]\n',
-        'a = ["q"]\n[t]\nk = 1\n',
-        'a = ["x", "y", "z"]\nb = 2\n[t]\nk = 1\n[t.sub]\nv = "s"\n',
-        'a = ["x", "y", "z"]\nb = 2\n[[t.i]]\nn = 1\n[[t.i]]\nn = 2\n',
-        'a = "x"\nb = [2]\n',
-        'a = ["w", "x", "y", "z"]\nb = 2\n[t]\nk = 1\n',
-        'a = ["x", "w", "z"]\nb = 2\n[t]\nk = 1\n',
-    ],
-)
-def test_derive_reproduces_the_target(target: str):
-    base = _doc('a = ["x", "y", "z"]\nb = 2\n[t]\nk = 1\n[[t.i]]\nn = 1\n')
-    target_doc = target
-    delta = derive(base, target_doc)
-    assert _plain(render(base, delta)) == _plain(target_doc)
-
-
-def test_derive_of_an_identical_document_is_empty():
-    base = _doc('a = ["x"]\n[t]\nk = 1\n')
-    assert _plain(derive(base, _doc('a = ["x"]\n[t]\nk = 1\n'))) == {}
-
-
-def test_derive_uses_list_operators_and_keeps_comments():
-    base = _doc('a = [\n    "x",\n    "y",\n]\n')
-    target = _doc('a = [\n    "x",\n    # Extra.\n    "z",  # Why z.\n]\n')
-    text = derive(base, target)
-    assert _plain(text) == {"-a": ["y"], "+a": ["z"]}
-    assert "# Extra." in text
-    assert "# Why z." in text
-
-
-def test_source_renders_base_extends_and_renames(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text(
-        'paths = ["src/stubs"]\ndrop = 1\nkeep = 2\n',
-    )
-    (tmp_path / "shared.delta.toml").write_text(
-        '"!drop" = true\n\n[pyproject.rename]\n"src/stubs" = "typings"\n',
-    )
-    delta = _delta(tmp_path, body="keep = 3\n", extends=("shared.delta.toml",))
-    source = PyprojectSource.load(delta, source_ref=tmp_path)
-    assert _plain(source.render()) == {"paths": ["typings"], "keep": 3}
-
-
-def test_source_layer_operations_use_its_renamed_spelling(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text('paths = ["src/stubs", "x"]\n')
-    (tmp_path / "shared.delta.toml").write_text(
-        '"-paths" = ["typings"]\n\n[pyproject.rename]\n"src/stubs" = "typings"\n',
-    )
-    delta = _delta(tmp_path, body="", extends=("shared.delta.toml",))
-    source = PyprojectSource.load(delta, source_ref=tmp_path)
-    assert _plain(source.render()) == {"paths": ["x"]}
-
-
-def test_source_renders_utf8_with_one_trailing_newline(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text('a = "é"\n\n\n')
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
-    assert source.render() == 'a = "é"\n'
-
-
-@pytest.mark.parametrize(
-    "edit",
-    [
-        ("b = 1", "b = 2"),
-        ('    "x",\n', '    "x",\n    "z",\n'),
-        ("k = 9", "k = 8"),
-        ('    "x",\n', ""),
-    ],
-)
-def test_fold_reproduces_an_edited_render(tmp_path: Path, edit: tuple[str, str]):
-    (tmp_path / "pyproject.toml").write_text(
-        'a = [\n    "x",\n]\n# About b.\nb = 1\n[t]\nk = 0\n',
-    )
-    delta = _delta(tmp_path, body="[t]\nk = 9\n")
-    source = PyprojectSource.load(delta, source_ref=tmp_path)
-    public = source.render().replace(*edit)
-    assert public != source.render()
-    delta.write_text(source.fold(public))
-    again = PyprojectSource.load(delta, source_ref=tmp_path).render()
-    assert _plain(again) == _plain(public)
-    assert _plain(delta.read_text())["pyproject"] == {"base": "pyproject.toml"}
-
-
-@pytest.mark.parametrize(
     ("base", "public"),
     [('[t]\n"a.b" = 1\n', '[t]\n"a.b" = 2\n'), ("[t]\na = 1\n", "[t]\na = 1\nb = 2\n")],
 )
-def test_fold_reproduces_the_public_file_byte_for_byte(
-    tmp_path: Path,
-    base: str,
-    public: str,
-):
-    (tmp_path / "pyproject.toml").write_text(base)
-    delta = _delta(tmp_path, body="")
-    delta.write_text(PyprojectSource.load(delta, source_ref=tmp_path).fold(public))
-    assert PyprojectSource.load(delta, source_ref=tmp_path).render() == public
+def test_fold_reproduces_the_public_file_byte_for_byte(base: str, public: str):
+    source = PyprojectSource(shared="", project=base)
+    assert source.fold(public).render() == public
 
 
 def test_fold_rejects_a_delta_whose_render_loses_a_value(
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """The delta is all that is stored, so a fold must never ship a lost value."""
-    (tmp_path / "pyproject.toml").write_text("[t]\na = 1\n")
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
+    """The project file is all that is stored, so a fold must never ship a lost value."""
+    source = PyprojectSource(shared="", project="[t]\na = 1\n")
     exact = render
 
     def lossy(base: str, delta: str) -> str:
@@ -1019,14 +538,9 @@ def test_fold_rejects_a_delta_whose_render_loses_a_value(
         ("[t]\na = 1\nb = 1\n", "[t]\n  a = 1\nb = 1\n"),
     ],
 )
-def test_fold_rejects_a_public_comment_or_layout_edit(
-    tmp_path: Path,
-    base: str,
-    public: str,
-):
+def test_fold_rejects_a_public_comment_or_layout_edit(base: str, public: str):
     """Comments come from the monorepo; a public edit to one is sent back there."""
-    (tmp_path / "pyproject.toml").write_text(base)
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
+    source = PyprojectSource(shared="", project=base)
     with pytest.raises(DeltaError, match="no value edit explains"):
         source.fold(public)
 
@@ -1076,65 +590,43 @@ def test_fold_rejects_a_public_comment_or_layout_edit(
         ("[t]\na = 1\n\n# U.\n[u]\nb = 1\n", "[t]\na = 1\n\n# U.\n[u]\n"),
     ],
 )
-def test_fold_accepts_a_value_edit_beside_the_base_comments(
-    tmp_path: Path,
-    base: str,
-    public: str,
-):
-    (tmp_path / "pyproject.toml").write_text(base)
-    delta = _delta(tmp_path, body="")
-    delta.write_text(PyprojectSource.load(delta, source_ref=tmp_path).fold(public))
-    assert PyprojectSource.load(delta, source_ref=tmp_path).render() == public
+def test_fold_accepts_a_value_edit_beside_the_base_comments(base: str, public: str):
+    source = PyprojectSource(shared="", project=base)
+    assert source.fold(public).render() == public
 
 
-def test_fold_accepts_a_value_edit_beside_the_delta_comments(tmp_path: Path):
-    """The shipped file's comments include the delta's own, and those stay too."""
-    (tmp_path / "pyproject.toml").write_text("[t]\na = 1\nb = 1\n")
-    delta = _delta(tmp_path, body="[t]\n# Why 2.\na = 2\n")
-    source = PyprojectSource.load(delta, source_ref=tmp_path)
-    public = source.render().replace("b = 1", "b = 3")
-    assert replace(source, delta=source.fold(public)).render() == public
-
-
-def test_fold_accepts_a_value_edit_spelled_by_hand(tmp_path: Path):
+def test_fold_accepts_a_value_edit_spelled_by_hand():
     """Spacing within a line is spelling: the fold keeps the value, not the spaces."""
-    (tmp_path / "pyproject.toml").write_text("[t]\n# About a.\na = 1\nb = 1\n")
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
+    source = PyprojectSource(shared="", project="[t]\n# About a.\na = 1\nb = 1\n")
     public = "[t]\n# About a.\na   =   2\nb = 1\n"
-    assert same_render(replace(source, delta=source.fold(public)).render(), public)
+    assert same_render(source.fold(public).render(), public)
 
 
 def test_fold_names_a_line_that_differs_only_in_indentation(
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    (tmp_path / "pyproject.toml").write_text("[t]\na = 1\n")
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
+    source = PyprojectSource(shared="", project="[t]\na = 1\n")
     exact = render
 
     def indented(base: str, delta: str) -> str:
         return exact(base, delta).replace("b = 2\n", "  b = 2\n")
 
-    monkeypatch.setattr(pyproject, "derive", _derive_b)
     monkeypatch.setattr(pyproject, "render", indented)
     with pytest.raises(DeltaError, match=r"line 3: public 'b = 2', render '  b = 2'"):
         source.fold("[t]\na = 1\nb = 2\n")
 
 
-def test_fold_names_a_blank_line_closing_the_public_file(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text("[t]\na = 1\n")
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
+def test_fold_names_a_blank_line_closing_the_public_file():
+    source = PyprojectSource(shared="", project="[t]\na = 1\n")
     with pytest.raises(DeltaError, match=r"line 3: public '', render end of file$"):
         source.fold("[t]\na = 2\n\n")
 
 
 def test_fold_names_a_line_that_differs_only_in_a_string_spaces(
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
     """Spacing that is not spelling, inside a string, is named when nothing else is."""
-    (tmp_path / "pyproject.toml").write_text("[t]\na = 1\n")
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
+    source = PyprojectSource(shared="", project="[t]\na = 1\n")
     exact = render
 
     def squeezed(base: str, delta: str) -> str:
@@ -1163,15 +655,13 @@ def test_fold_names_a_line_that_differs_only_in_a_string_spaces(
     ],
 )
 def test_merge_replays_the_public_edit_past_source_drift(
-    tmp_path: Path,
     current: str,
     head: str,
     expected: str,
 ):
-    (tmp_path / "pyproject.toml").write_text(current)
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
-    delta = source.merge(base="b = 1\nc = 1\n", head=head)
-    assert replace(source, delta=delta).render() == expected
+    source = PyprojectSource(shared="", project=current)
+    merged = source.merge(base="b = 1\nc = 1\n", head=head)
+    assert merged.render() == expected
 
 
 @pytest.mark.parametrize(
@@ -1188,60 +678,53 @@ def test_merge_replays_the_public_edit_past_source_drift(
         ),
     ],
 )
-def test_merge_keeps_source_drift_in_a_key_with_comments(
-    tmp_path: Path,
-    base: str,
-    current: str,
-):
-    (tmp_path / "pyproject.toml").write_text(current)
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
-    delta = source.merge(base=base, head=base.replace("b = 1", "b = 9"))
-    assert replace(source, delta=delta).render() == current.replace("b = 1", "b = 9")
+def test_merge_keeps_source_drift_in_a_key_with_comments(base: str, current: str):
+    source = PyprojectSource(shared="", project=current)
+    merged = source.merge(base=base, head=base.replace("b = 1", "b = 9"))
+    assert merged.render() == current.replace("b = 1", "b = 9")
 
 
-def test_fold_takes_a_reorder_that_moves_each_comment_with_its_key(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text("[t]\n# Why a.\na = 1\n# Why b.\nb = 2\n")
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
+def test_fold_takes_a_reorder_that_moves_each_comment_with_its_key():
+    source = PyprojectSource(
+        shared="",
+        project="[t]\n# Why a.\na = 1\n# Why b.\nb = 2\n",
+    )
     public = "[t]\n# Why b.\nb = 2\n# Why a.\na = 1\n"
 
-    assert replace(source, delta=source.fold(public)).render() == public
+    assert source.fold(public).render() == public
 
 
-def test_fold_refuses_a_reorder_that_drops_the_comments(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text("[t]\n# Why a.\na = 1\n# Why b.\nb = 2\n")
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
+def test_fold_refuses_a_reorder_that_drops_the_comments():
+    source = PyprojectSource(
+        shared="",
+        project="[t]\n# Why a.\na = 1\n# Why b.\nb = 2\n",
+    )
 
     with pytest.raises(DeltaError, match="edits a comment"):
         source.fold("[t]\nb = 2\na = 1\n")
 
 
-def test_fold_takes_a_requote_that_keeps_the_comment_beside_it(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text('v = "3.12"  # Why.\n')
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
+def test_fold_takes_a_requote_that_keeps_the_comment_beside_it():
+    source = PyprojectSource(shared="", project='v = "3.12"  # Why.\n')
     public = "v = '3.12'  # Why.\n"
 
-    assert replace(source, delta=source.fold(public)).render() == public
+    assert source.fold(public).render() == public
 
 
-def test_fold_refuses_a_requote_that_drops_the_comment_beside_it(tmp_path: Path):
+def test_fold_refuses_a_requote_that_drops_the_comment_beside_it():
     """Quoting is spelling, but the comment comes from the source alone."""
-    (tmp_path / "pyproject.toml").write_text('v = "3.12"  # Why.\n')
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
+    source = PyprojectSource(shared="", project='v = "3.12"  # Why.\n')
 
     with pytest.raises(DeltaError, match="edits a comment"):
         source.fold("v = '3.12'\n")
 
 
 @pytest.mark.parametrize("head", ["a = true\nb = 1\n", "a = 1.0\nb = 1\n"])
-def test_merge_replays_a_public_edit_to_a_value_of_a_new_type(
-    tmp_path: Path,
-    head: str,
-):
+def test_merge_replays_a_public_edit_to_a_value_of_a_new_type(head: str):
     """The source's ``a = 1`` does not already make the public ``true`` or ``1.0``."""
-    (tmp_path / "pyproject.toml").write_text("a = 1\nb = 1\n")
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
-    delta = source.merge(base="a = 1\nb = 1\n", head=head)
-    assert replace(source, delta=delta).render() == head
+    source = PyprojectSource(shared="", project="a = 1\nb = 1\n")
+    merged = source.merge(base="a = 1\nb = 1\n", head=head)
+    assert merged.render() == head
 
 
 @pytest.mark.parametrize(
@@ -1261,90 +744,30 @@ def test_merge_replays_a_public_edit_to_a_value_of_a_new_type(
         ("b = 1\nc = 2\n", "b = 1\n", r"changed 'c'"),
     ],
 )
-def test_merge_reports_a_value_both_sides_changed(
-    tmp_path: Path,
-    current: str,
-    head: str,
-    match: str,
-):
-    (tmp_path / "pyproject.toml").write_text(current)
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
+def test_merge_reports_a_value_both_sides_changed(current: str, head: str, match: str):
+    source = PyprojectSource(shared="", project=current)
     base = "[t]\nk = 1\n" if current.startswith("[t]") else "b = 1\nc = 1\n"
     with pytest.raises(DeltaConflictError, match=match):
         source.merge(base=base, head=head)
 
 
-def test_merge_of_an_edit_the_source_already_made_keeps_the_delta(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text("c = 1\n")
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
-    assert source.merge(base="b = 1\nc = 1\n", head="c = 1\n") == source.delta
+def test_merge_of_an_edit_the_source_already_made_changes_nothing():
+    source = PyprojectSource(shared="", project="c = 1\n")
+    assert source.merge(base="b = 1\nc = 1\n", head="c = 1\n") == source
 
 
-def test_merge_reports_an_edit_that_no_longer_applies(tmp_path: Path):
+def test_merge_reports_an_edit_that_no_longer_applies():
     """A key both sides deleted agrees in value, but the delete has nothing to take."""
-    (tmp_path / "pyproject.toml").write_text("c = 1\n")
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
+    source = PyprojectSource(shared="", project="c = 1\n")
     with pytest.raises(DeltaConflictError, match="no longer applies"):
         source.merge(base="b = 1\nc = 1\n", head="c = 2\n")
 
 
-def test_merge_refuses_a_comment_edit_whatever_the_drift(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text("# New.\nb = 1\nc = 1\n")
-    source = PyprojectSource.load(_delta(tmp_path, body=""), source_ref=tmp_path)
+def test_merge_refuses_a_comment_edit_whatever_the_drift():
+    source = PyprojectSource(shared="", project="# New.\nb = 1\nc = 1\n")
     with pytest.raises(DeltaError, match="comments are maintained") as err:
         source.merge(base="b = 1\nc = 1\n", head="b = 1\n# Mine.\nc = 1\n")
     assert not isinstance(err.value, DeltaConflictError)
-
-
-def test_fold_of_an_unchanged_render_keeps_only_the_delta(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text("a = 1\nb = 2\n")
-    delta = _delta(tmp_path, body="b = 3\n")
-    source = PyprojectSource.load(delta, source_ref=tmp_path)
-    assert _plain(source.fold(source.render())) == {
-        "b": 3,
-        "pyproject": {"base": "pyproject.toml"},
-    }
-
-
-def test_fold_preserves_extends_and_rename_when_reloaded(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text('paths = ["src/stubs"]\nkeep = 1\n')
-    (tmp_path / "shared.delta.toml").write_text("keep = 2\n")
-    delta = _delta(tmp_path, body="keep = 3\n", extends=("shared.delta.toml",))
-    delta.write_text(
-        delta.read_text() + '\n[pyproject.rename]\n"src/stubs" = "typings"\n',
-    )
-    source = PyprojectSource.load(delta, source_ref=tmp_path)
-    public = 'paths = ["typings"]\nkeep = 4\n'
-
-    folded = source.fold(public)
-    assert _plain(folded)["pyproject"] == {
-        "base": "pyproject.toml",
-        "extends": ["shared.delta.toml"],
-        "rename": {"src/stubs": "typings"},
-    }
-    delta.write_text(folded)
-    assert PyprojectSource.load(delta, source_ref=tmp_path).render() == public
-
-
-def test_fold_removes_the_last_override_without_losing_settings(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text("a = 1\n")
-    delta = _delta(tmp_path, body="a = 2\n")
-    source = PyprojectSource.load(delta, source_ref=tmp_path)
-
-    folded = source.fold("a = 1\n")
-    assert _plain(folded) == {"pyproject": {"base": "pyproject.toml"}}
-    delta.write_text(folded)
-    assert PyprojectSource.load(delta, source_ref=tmp_path).render() == "a = 1\n"
-
-
-def test_fold_spells_an_entry_appended_to_a_base_list_as_an_addition(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text('a = [\n    "x",\n]\nb = 1\n')
-    delta = _delta(tmp_path, body="b = 2\n")
-    source = PyprojectSource.load(delta, source_ref=tmp_path)
-    public = source.render().replace('"x",\n', '"x",\n    "added",\n')
-    folded = source.fold(public)
-    assert _plain(folded)["+a"] == ["added"]
-    assert replace(source, delta=folded).render() == public
 
 
 @pytest.mark.parametrize(
@@ -1363,14 +786,6 @@ def test_render_rejects_a_list_operation_on_a_non_list(base: str, delta: str):
         render(_doc(base), _doc(delta))
 
 
-def test_source_load_reports_a_rename_that_breaks_toml_as_a_delta_error(tmp_path: Path):
-    (tmp_path / "pyproject.toml").write_text('a = "x"\n')
-    delta = _delta(tmp_path, body="")
-    delta.write_text(delta.read_text() + '\n[pyproject.rename]\n"x" = "\\""\n')
-    with pytest.raises(DeltaError, match="rename"):
-        PyprojectSource.load(delta, source_ref=tmp_path)
-
-
 def test_render_appends_tables_to_an_array_with_their_comments():
     base = _doc('[[g]]\nname = "a"\n')
     delta = _doc('# Why b.\n[["+g"]]\n# Inner.\nname = "b"  # Trailing.\n')
@@ -1378,30 +793,6 @@ def test_render_appends_tables_to_an_array_with_their_comments():
     assert _plain(out) == {"g": [{"name": "a"}, {"name": "b"}]}
     assert _comment_texts(out) == ["# Why b.", "# Inner.", "# Trailing."]
     assert out.index("# Why b.") < out.rindex("[[g]]")
-
-
-@pytest.mark.parametrize(
-    "target",
-    [
-        '[[g]]\nname = "a"\n\n# Why b.\n[[g]]\nname = "b"  # Trailing.\n',
-        '[[g]]\nname = "a"\n\n[[g]]\n# Inner.\nname = "b"\n',
-        '[[g]]\n# Inner.\nname = "a"\n',
-        '[[g]]\nname = "a"  # Trailing.\n',
-    ],
-)
-def test_derive_carries_comments_inside_an_array_of_tables(target: str):
-    _assert_round_trip(_doc('[[g]]\nname = "a"\n'), target)
-
-
-@pytest.mark.parametrize(
-    "target",
-    ["b = 2\n# end\n", "# Top.\n\nb = 2\n", "# Top.\n\nb = 2\n# end\n"],
-)
-def test_derive_keeps_a_preamble_or_footer_on_a_plain_document(target: str):
-    """A document with no header has only a preamble and a footer to tell apart."""
-    base = _doc("b = 2\n")
-    delta = derive(base, _doc(target))
-    assert render(base, delta) == target
 
 
 def test_render_reads_a_comment_only_delta_as_the_comment_it_spells():
@@ -1460,9 +851,194 @@ def test_same_render_reports_malformed_toml_as_a_delta_error():
         same_render("a = [\n", "a = 1\n")
 
 
-def _derive_b(shared: str, public: str) -> str:
-    del shared, public
-    return "[t]\nb = 2\n"
+_BASE = """\
+[project]
+
+# copybarista:internal:start
+name = "root"
+# copybarista:internal:end
+
+[groups]
+lint = ["ruff"]
+private = ["torch"]  # copybarista:internal
+
+[tool.x]
+paths = ["src/stubs"]
+# name = "@@PKG@@"  # copybarista:external
+"""
+
+_PROJECT = """\
+[project]
+name = "pkg"
+version = "0"  # copybarista:internal
+# dynamic = ["version"]  # copybarista:external
+dependencies = [
+    # Why y.
+    "y>=1",
+]
+
+[groups]
+test = ["pytest"]
+
+# copybarista:internal:start
+[tool.uv]
+package = false
+# copybarista:internal:end
+
+# copybarista:external:start
+# [tool.x]
+# # Why z.
+# z = 1
+# copybarista:external:end
+"""
+
+
+def _files(tmp_path: Path, *, project: str = _PROJECT) -> FileSelection:
+    """Write both files under ``tmp_path``; return the selection naming them."""
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pyproject.toml").write_text(_BASE)
+    (tmp_path / "pkg/pyproject.toml").write_text(project)
+    return FileSelection(
+        include=("**",),
+        exclude=(),
+        pyproject="pkg/pyproject.toml",
+        pyproject_base="pyproject.toml",
+        pyproject_replace=(("src/stubs", "typings"), ("@@PKG@@", "pkg")),
+    )
+
+
+def test_source_merges_the_project_file_over_the_base(tmp_path: Path):
+    source = PyprojectSource.load(_files(tmp_path), source_ref=tmp_path)
+    assert _plain(source.render()) == {
+        "project": {"name": "pkg", "dynamic": ["version"], "dependencies": ["y>=1"]},
+        "groups": {"lint": ["ruff"], "test": ["pytest"]},
+        "tool": {"x": {"paths": ["typings"], "name": "pkg", "z": 1}},
+    }
+    assert "    # Why y.\n" in source.render()
+    assert "# Why z.\nz = 1\n" in source.render()
+    assert "copybarista" not in source.render()
+
+
+@pytest.mark.parametrize(
+    "project",
+    [
+        "# copybarista:internal:start\na = 1\n",
+        "# copybarista:external:start\n# a = 1\n",
+        "a = [\n",
+        "# a = [  # copybarista:external\n",
+    ],
+)
+def test_source_names_the_file_it_cannot_read(tmp_path: Path, project: str):
+    files = _files(tmp_path, project=project)
+    with pytest.raises(DeltaError, match=r"^Cannot parse pkg/pyproject\.toml"):
+        PyprojectSource.load(files, source_ref=tmp_path)
+
+
+def test_source_reports_a_non_utf8_file(tmp_path: Path):
+    files = _files(tmp_path)
+    (tmp_path / "pyproject.toml").write_bytes(b'a = "\xff"\n')
+    with pytest.raises(DeltaError, match=r"pyproject\.toml"):
+        PyprojectSource.load(files, source_ref=tmp_path)
+
+
+def test_source_reports_a_replacement_that_breaks_toml(tmp_path: Path):
+    files = replace(_files(tmp_path), pyproject_replace=(("ruff", '"'),))
+    with pytest.raises(DeltaError, match="after its replacements"):
+        PyprojectSource.load(files, source_ref=tmp_path)
+
+
+@pytest.mark.parametrize("marker", ["internal", "external"])
+def test_a_source_built_with_an_unclosed_block_says_where(marker: str):
+    source = PyprojectSource(shared="", project=f"# copybarista:{marker}:start\n")
+    with pytest.raises(DeltaError, match=r"^Cannot parse the project file: "):
+        source.render()
+
+
+def test_render_ends_in_one_newline():
+    assert PyprojectSource(shared='a = "é"\n\n\n', project="").render() == 'a = "é"\n'
+
+
+def test_rendered_pyproject_and_inputs_follow_the_config(tmp_path: Path):
+    files = _files(tmp_path)
+    head = (
+        '[workflow]\nname = "d"\nmode = "squash"\nsource_root = "pkg"\n'
+        '\n[files]\ninclude = ["**"]\n'
+    )
+    config = tmp_path / "copy.barista.toml"
+    config.write_text(head)
+    assert rendered_pyproject(config, source_ref=tmp_path) == ""
+    assert pyproject_inputs(config) == ()
+    config.write_text(
+        f'{head}\n[files.pyproject]\nproject = "pkg/pyproject.toml"\n'
+        'base = "pyproject.toml"\n\n[files.pyproject.replace]\n'
+        '"src/stubs" = "typings"\n"@@PKG@@" = "pkg"\n',
+    )
+    assert load_config(config).files == files
+    source = PyprojectSource.load(files, source_ref=tmp_path)
+    assert rendered_pyproject(config, source_ref=tmp_path) == source.render()
+    assert pyproject_inputs(config) == ("pkg/pyproject.toml", "pyproject.toml")
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ('"y>=1"', '"y>=2"'),
+        ('    "y>=1",\n', '    "y>=1",\n    "z",\n'),
+        ('test = ["pytest"]', 'test = ["pytest", "z"]'),
+        ("[project]\n", '[project]\nreadme = "R.md"\n'),
+        ("[groups]", '[project.scripts]\nrun = "pkg:main"\n\n[groups]'),
+        ("z = 1\n", "z = 1\n\n[tool.new]\nk = 1\n"),
+    ],
+)
+def test_fold_writes_a_public_edit_into_the_project_file(
+    tmp_path: Path,
+    before: str,
+    after: str,
+):
+    source = PyprojectSource.load(_files(tmp_path), source_ref=tmp_path)
+    public = source.render().replace(before, after, 1)
+    assert public != source.render()
+
+    folded = source.fold(public)
+
+    assert folded.render() == public
+    assert folded.shared == source.shared
+    # The lines only one side sees stay as they were.
+    for block in ("internal:start", "external:start"):
+        i = _PROJECT.index(f"# copybarista:{block}")
+        assert _PROJECT[i : _PROJECT.index(":end", i)] in folded.project
+    assert 'version = "0"  # copybarista:internal\n' in folded.project
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "path"),
+    [
+        # The base's key, a new key in the base's table, and an external one.
+        ('lint = ["ruff"]', 'lint = ["ruff", "typos"]', "groups.lint"),
+        ('name = "pkg"\nz', 'name = "pkg"\nnew = 2\nz', "tool.x.new"),
+        ("z = 1", "z = 2", "tool.x.z"),
+        ('lint = ["ruff"]\n', "", "groups.lint"),
+        ("z = 1\n", "z = 1\n\n[tool.x.sub]\nk = 1\n", "tool.x.sub.k"),
+    ],
+)
+def test_fold_refuses_an_edit_the_project_file_does_not_hold(
+    tmp_path: Path,
+    before: str,
+    after: str,
+    path: str,
+):
+    source = PyprojectSource.load(_files(tmp_path), source_ref=tmp_path)
+    public = source.render()
+    # ``[tool.x]`` states ``name`` last, whichever comment the merge puts between.
+    public = public.replace("# Why z.\n", "")
+    source = PyprojectSource(
+        shared=source.shared,
+        project=source.project.replace("# # Why z.\n", ""),
+    )
+    assert source.render() == public
+    assert before in public
+    with pytest.raises(DeltaError, match=rf"edits '{re.escape(path)}', which"):
+        source.fold(public.replace(before, after, 1))
 
 
 def _doc(text: str) -> str:
@@ -1478,23 +1054,6 @@ def _comment_texts(text: str) -> list[str]:
     return [
         line[line.index("#") :].strip() for line in text.splitlines() if "#" in line
     ]
-
-
-def _assert_round_trip(base: str, target: str) -> None:
-    """Assert ``derive`` then ``render`` reproduces ``target`` byte for byte."""
-    assert render(base, derive(base, _doc(target))) == _doc(target)
-
-
-def _delta(tmp_path: Path, *, body: str, extends: tuple[str, ...] = ()) -> Path:
-    """Write ``pkg/pyproject.delta.toml`` against ``tmp_path/pyproject.toml``."""
-    path = tmp_path / "pkg" / "pyproject.delta.toml"
-    path.parent.mkdir(exist_ok=True)
-    settings = 'base = "pyproject.toml"\n'
-    if extends:
-        settings += f"extends = {list(extends)!r}\n".replace("'", '"')
-    # Top-level delta keys precede the settings table so they stay top-level.
-    path.write_text(f"{body}\n[pyproject]\n{settings}")
-    return path
 
 
 if __name__ == "__main__":

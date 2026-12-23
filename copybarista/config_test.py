@@ -356,19 +356,29 @@ def test_loads_pyproject_config(tmp_path: Path):
         include = ["**"]
 
         [files.pyproject]
-        delta = "project/pyproject.delta.toml"
+        project = "./project//pyproject.toml"
+        base = "pyproject.toml"
+
+        [files.pyproject.replace]
+        "@@PKG@@" = "demo"
+        "src/stubs" = "typings"
         """,
         encoding="utf-8",
     )
 
     config = load_config(config_path)
 
-    assert config.files.pyproject == "project/pyproject.delta.toml"
-    assert workflow_to_toml(config).count("[files.pyproject]") == 1
-    assert load_config(config_path).files.pyproject == config.files.pyproject
+    assert config.files.pyproject == "project/pyproject.toml"
+    assert config.files.pyproject_base == "pyproject.toml"
+    assert config.files.pyproject_replace == (
+        ("@@PKG@@", "demo"),
+        ("src/stubs", "typings"),
+    )
+    config_path.write_text(workflow_to_toml(config), encoding="utf-8")
+    assert load_config(config_path).files == config.files
 
 
-def test_rejects_pyproject_without_delta(tmp_path: Path):
+def test_rejects_an_unknown_pyproject_key(tmp_path: Path):
     config_path = tmp_path / "copy.barista.toml"
     config_path.write_text(
         """
@@ -387,15 +397,27 @@ def test_rejects_pyproject_without_delta(tmp_path: Path):
         load_config(config_path)
 
 
-def test_rejects_an_empty_pyproject_table(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("table", "missing"),
+    [
+        ("", "project"),
+        ('project = "p.toml"\n', "base"),
+        ('base = "b.toml"\n', "project"),
+    ],
+)
+def test_rejects_a_pyproject_table_missing_a_file(
+    tmp_path: Path,
+    table: str,
+    missing: str,
+):
     """An empty table would silently ship no ``pyproject.toml``."""
     config_path = tmp_path / "copy.barista.toml"
     config_path.write_text(
-        '[workflow]\nsource_root = "project"\n\n[files.pyproject]\n',
+        f'[workflow]\nsource_root = "project"\n\n[files.pyproject]\n{table}',
         encoding="utf-8",
     )
 
-    with pytest.raises(ConfigError, match=r"files\.pyproject"):
+    with pytest.raises(ConfigError, match=f"needs a non-empty {missing}"):
         load_config(config_path)
 
 

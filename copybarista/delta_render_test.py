@@ -225,8 +225,6 @@ def test_render_names_what_the_base_lacks(delta: str, message: str):
 @pytest.mark.parametrize(
     ("base", "delta", "expected"),
     [
-        # The delta's own ``[pyproject]`` settings are not an operation.
-        ("a = 1\n", 'a = 2\n\n[pyproject]\nbase = "x"\n', "a = 2\n"),
         # Deleting a dotted key's parent takes each key under it, arrays aside.
         (
             "a.b = 1\nd = 3\n\n[[i]]\nn = 1\n",

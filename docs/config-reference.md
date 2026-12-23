@@ -533,6 +533,26 @@ source, every file the `[files.pyproject]` render reads, and the root `uv.lock`
 when `refresh_public_lockfile` is set. `--source-ref` (default `.`) is the
 source checkout root those paths are relative to.
 
+## `[files.pyproject]`
+
+Renders the export's root `pyproject.toml` instead of copying one:
+
+```toml
+[files.pyproject]
+project = "packages/widget/pyproject.toml"
+base = "pyproject.toml"
+
+[files.pyproject.replace]
+"@@PKG@@" = "widget"
+```
+
+`base` holds what every package shares; `project`, the package's own file, is merged
+over it key by key. `replace`, optional, names text to replace in the base first. In
+either file, `# copybarista:internal` lines and blocks never ship, and
+`# copybarista:external` ones ship uncommented. The project file itself never ships,
+and no public file but the root `pyproject.toml` imports onto it. The
+`copybarista.pyproject` docstring is the format's reference.
+
 ## `copybarista.sync.toml`
 
 `init-sync` writes package sync metadata to `copybarista.sync.toml`. The

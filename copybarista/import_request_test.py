@@ -544,7 +544,7 @@ def test_a_pyproject_change_is_carried_by_key(
     *,
     carried: bool,
 ) -> None:
-    """The delta folds by key, so loop's own keys and comments beside it are fine."""
+    """The project file folds by key, so loop's own keys and comments beside it are fine."""
 
     def entry(data: bytes | None) -> TreeEntry | None:
         return None if data is None else _file(data)
@@ -1722,10 +1722,7 @@ def test_import_rejects_generated_file_destination(tmp_path: Path):
 @pytest.mark.parametrize("merge_import", [False, True])
 @pytest.mark.parametrize(
     ("edit", "message"),
-    [
-        ('\n[pyproject]\nbase = "other.toml"\n', r"\[pyproject\]"),
-        ("\nbroken = [\n", "Cannot parse"),
-    ],
+    [("\n# Mine.\n", "comments are maintained"), ("\nbroken = [\n", "Cannot parse")],
 )
 def test_import_rejects_a_public_pyproject_it_cannot_fold(
     tmp_path: Path,
@@ -1761,15 +1758,16 @@ def _pyproject_import_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
         encoding="utf-8",
     )
     (source_base / "pyproject.toml").write_text("b = 1\n", encoding="utf-8")
-    (source_base / "internal/demo/pyproject.delta.toml").write_text(
-        'b = 2\n\n[pyproject]\nbase = "pyproject.toml"\n',
+    (source_base / "internal/demo/pyproject.toml").write_text(
+        "b = 2\n",
         encoding="utf-8",
     )
     config = tmp_path / "copy.barista.toml"
     config.write_text(
         '[workflow]\nname = "demo"\nmode = "squash"\nsource_root = "internal/demo"\n'
         '\n[files]\ninclude = ["**"]\n'
-        '\n[files.pyproject]\ndelta = "internal/demo/pyproject.delta.toml"\n',
+        '\n[files.pyproject]\nproject = "internal/demo/pyproject.toml"\n'
+        'base = "pyproject.toml"\n',
         encoding="utf-8",
     )
     public_base = tmp_path / "public-base"
@@ -1807,9 +1805,8 @@ def test_merge_import_folds_an_edit_onto_a_hand_formatted_public_base(tmp_path: 
     )
 
     assert [c.outcome for c in result.changes] == ["applied"]
-    delta = (destination / "internal/demo/pyproject.delta.toml").read_text()
-    assert tomllib.loads(delta)["b"] == 3
-    assert delta == 'b   =   3\n\n[pyproject]\nbase = "pyproject.toml"\n'
+    own = (destination / "internal/demo/pyproject.toml").read_text()
+    assert own == "b =   3\n"
 
 
 def test_merge_import_keeps_a_comment_the_source_moved(tmp_path: Path):
@@ -1853,10 +1850,7 @@ def test_merge_import_keeps_a_comment_the_source_moved(tmp_path: Path):
         ),
     )
 
-    source = PyprojectSource.load(
-        destination / "internal/demo/pyproject.delta.toml",
-        source_ref=destination,
-    )
+    source = PyprojectSource.load(load_config(config).files, source_ref=destination)
     assert source.render() == "a = 1\n# Note.\nc = 1\nd = 1\nb = 3\n"
 
 
@@ -1871,7 +1865,7 @@ def test_import_verify_rejects_a_fold_that_drops_a_comment(
     destination = _copy_tree(source_base, tmp_path / "destination")
     fold = PyprojectSource.fold
 
-    def lossy_fold(self: PyprojectSource, public: str) -> str:
+    def lossy_fold(self: PyprojectSource, public: str) -> PyprojectSource:
         return fold(self, public.replace("# Why b.\n", ""))
 
     monkeypatch.setattr(PyprojectSource, "fold", lossy_fold)
@@ -1908,8 +1902,8 @@ def test_strict_import_accepts_a_hand_formatted_public_base(tmp_path: Path):
     )
 
     assert [c.outcome for c in result.changes] == ["applied"]
-    delta = (destination / "internal/demo/pyproject.delta.toml").read_text()
-    assert tomllib.loads(delta)["b"] == 3
+    own = (destination / "internal/demo/pyproject.toml").read_text()
+    assert tomllib.loads(own)["b"] == 3
 
 
 @pytest.mark.parametrize(
@@ -1945,10 +1939,7 @@ def test_merge_import_applies_a_value_edit_past_source_drift(
     )
 
     assert [c.outcome for c in result.changes] == ["merged"]
-    rendered = PyprojectSource.load(
-        destination / "internal/demo/pyproject.delta.toml",
-        source_ref=destination,
-    )
+    rendered = PyprojectSource.load(load_config(config).files, source_ref=destination)
     assert rendered.render() == expected
 
 
@@ -1994,11 +1985,9 @@ def test_merge_import_refuses_an_edit_the_source_drift_overlaps(
 def _pyproject_drift_fixture(tmp_path: Path, *, drift: str) -> tuple[Path, Path, Path]:
     r"""Return a source exported as ``b = 1\\nc = 1``, then drifted to ``drift``."""
     source_base, config, _ = _pyproject_import_fixture(tmp_path)
-    (source_base / "internal/demo/pyproject.delta.toml").write_text(
-        '[pyproject]\nbase = "pyproject.toml"\n',
-        encoding="utf-8",
-    )
-    (source_base / "pyproject.toml").write_text("b = 1\nc = 1\n", encoding="utf-8")
+    own = source_base / "internal/demo/pyproject.toml"
+    (source_base / "pyproject.toml").write_text("", encoding="utf-8")
+    own.write_text("b = 1\nc = 1\n", encoding="utf-8")
     public_base = tmp_path / "public-base-drift"
     export_folder(
         config=load_config(config),
@@ -2006,7 +1995,7 @@ def _pyproject_drift_fixture(tmp_path: Path, *, drift: str) -> tuple[Path, Path,
         destination=public_base,
         force=True,
     )
-    (source_base / "pyproject.toml").write_text(drift, encoding="utf-8")
+    own.write_text(drift, encoding="utf-8")
     return source_base, config, public_base
 
 
@@ -2053,42 +2042,21 @@ def test_merge_import_rejects_a_comment_only_public_edit(tmp_path: Path):
         )
 
 
-@pytest.mark.parametrize("source", ["internal/demo/.export", "./internal/demo/.export"])
-def test_path_mapper_never_maps_a_public_path_onto_the_delta(source: str):
-    """However a copy spells its source, a public file never lands on the delta."""
-    # The selection moves everything under ``pkg/``, so only the root copy can claim
-    # a public file at the root.
-    raw: dict[str, object] = {
-        "workflow": {"source_root": "internal/demo"},
-        "files": {
-            "include": ["**"],
-            "exclude": [".export/**"],
-            "moves": [{"path": "", "destination": "pkg"}],
-            "copy": [{"source": source, "destination": "."}],
-            "pyproject": {"delta": "internal/demo/.export/pyproject.delta.toml"},
-        },
-    }
-    mapper = PathMapper(config=parse_config(raw))
-
-    with pytest.raises(ImportRequestError, match="excluded or unmapped"):
-        _ = mapper.source_path("pyproject.delta.toml", action="created")
-
-
 @pytest.mark.parametrize("action", ["edit", "add"])
-def test_import_rejects_a_public_write_to_the_delta(tmp_path: Path, action: str):
-    """The delta never ships, so a public file the selection maps onto it is forged."""
+def test_import_rejects_a_public_write_to_the_project_file(tmp_path: Path, action: str):
+    """The project file never ships, so a public file mapped onto it is forged."""
     source_base = tmp_path / "source-base"
     (source_base / "internal/demo/pkg").mkdir(parents=True)
     (source_base / "internal/demo/pkg/module.py").write_text("V = 1\n")
     (source_base / "pyproject.toml").write_text("b = 1\n")
-    (source_base / "internal/demo/pyproject.delta.toml").write_text(
-        'b = 2\n\n[pyproject]\nbase = "pyproject.toml"\n',
-    )
+    (source_base / "internal/demo/pyproject.toml").write_text("b = 2\n")
     config = tmp_path / "copy.barista.toml"
     config.write_text(
         '[workflow]\nname = "demo"\nmode = "squash"\nsource_root = "internal/demo"\n'
         '\n[files]\ninclude = ["**"]\n'
-        '\n[files.pyproject]\ndelta = "internal/demo/pyproject.delta.toml"\n',
+        '\n[[files.moves]]\npath = ""\ndestination = "pkg"\n'
+        '\n[files.pyproject]\nproject = "internal/demo/pyproject.toml"\n'
+        'base = "pyproject.toml"\n',
     )
     public_base = tmp_path / "public-base"
     export_folder(
@@ -2098,12 +2066,12 @@ def test_import_rejects_a_public_write_to_the_delta(tmp_path: Path, action: str)
         force=True,
     )
     public_head = _copy_tree(public_base, tmp_path / "public-head")
-    (public_head / "pyproject.delta.toml").write_text("b = 9\n")
+    (public_head / "pkg/pyproject.toml").write_text("b = 9\n")
     if action == "edit":
-        (public_base / "pyproject.delta.toml").write_text("")
+        (public_base / "pkg/pyproject.toml").write_text("")
     destination = _copy_tree(source_base, tmp_path / "destination")
 
-    with pytest.raises(ImportRequestError, match=r"pyproject\.delta\.toml"):
+    with pytest.raises(ImportRequestError, match=r"pkg/pyproject\.toml"):
         import_change_request(
             ImportRequest(
                 config=load_config(config),
@@ -2114,11 +2082,11 @@ def test_import_rejects_a_public_write_to_the_delta(tmp_path: Path, action: str)
                 merge_import=True,
             ),
         )
-    assert "b = 2" in (destination / "internal/demo/pyproject.delta.toml").read_text()
+    assert "b = 2" in (destination / "internal/demo/pyproject.toml").read_text()
 
 
 @pytest.mark.parametrize("merge_import", [False, True])
-def test_import_folds_a_public_pyproject_edit_into_its_delta(
+def test_import_folds_a_public_pyproject_edit_into_the_project_file(
     tmp_path: Path,
     merge_import: bool,
 ):
@@ -2128,15 +2096,9 @@ def test_import_folds_a_public_pyproject_edit_into_its_delta(
         "V = 1\n",
         encoding="utf-8",
     )
-    (source_base / "pyproject.toml").write_text(
-        'deps = [\n    "x",\n]\nb = 1\n',
-        encoding="utf-8",
-    )
-    delta = source_base / "internal/demo/pyproject.delta.toml"
-    delta.write_text(
-        'b = 2\n\n[pyproject]\nbase = "pyproject.toml"\n',
-        encoding="utf-8",
-    )
+    (source_base / "pyproject.toml").write_text("b = 1\ns = 1\n", encoding="utf-8")
+    own = source_base / "internal/demo/pyproject.toml"
+    own.write_text('deps = [\n    "x",\n]\nb = 2\n', encoding="utf-8")
     config = tmp_path / "copy.barista.toml"
     config.write_text(
         """
@@ -2149,7 +2111,8 @@ def test_import_folds_a_public_pyproject_edit_into_its_delta(
         include = ["**"]
 
         [files.pyproject]
-        delta = "internal/demo/pyproject.delta.toml"
+        project = "internal/demo/pyproject.toml"
+        base = "pyproject.toml"
         """,
         encoding="utf-8",
     )
@@ -2161,13 +2124,13 @@ def test_import_folds_a_public_pyproject_edit_into_its_delta(
         force=True,
     )
     assert (public_base / "pyproject.toml").read_text(encoding="utf-8") == (
-        'deps = [\n    "x",\n]\nb = 2\n'
+        'b = 2\ns = 1\ndeps = [\n    "x",\n]\n'
     )
     public_head = _copy_tree(public_base, tmp_path / "public-head")
     # Hand-formatted: a fold renders its own spelling, so strict verification
     # must compare this file by content, not bytes.
     (public_head / "pyproject.toml").write_text(
-        'deps = [\n    "x",\n    "y",\n]\nb   =   3\n',
+        'b   =   3\ns = 1\ndeps = [\n    "x",\n    "y",\n]\n',
         encoding="utf-8",
     )
     destination = _copy_tree(source_base, tmp_path / "destination")
@@ -2184,12 +2147,13 @@ def test_import_folds_a_public_pyproject_edit_into_its_delta(
     )
 
     assert [(c.public, c.source) for c in result.changes] == [
-        ("pyproject.toml", "internal/demo/pyproject.delta.toml"),
+        ("pyproject.toml", "internal/demo/pyproject.toml"),
     ]
     assert (destination / "pyproject.toml").read_text(encoding="utf-8") == (
-        'deps = [\n    "x",\n]\nb = 1\n'
+        "b = 1\ns = 1\n"
     )
-    assert not (destination / "internal/demo/pyproject.toml").exists()
+    folded = tomllib.loads((destination / "internal/demo/pyproject.toml").read_text())
+    assert folded == {"deps": ["x", "y"], "b": 3}
     reexport = tmp_path / "reexport"
     export_folder(
         config=load_config(config),
@@ -2200,6 +2164,24 @@ def test_import_folds_a_public_pyproject_edit_into_its_delta(
     assert tomllib.loads((reexport / "pyproject.toml").read_text()) == tomllib.loads(
         (public_head / "pyproject.toml").read_text(),
     )
+
+
+def test_path_mapper_never_maps_a_public_path_onto_the_project_file():
+    raw: dict[str, object] = {
+        "workflow": {"source_root": "internal/demo"},
+        "files": {
+            "include": ["**"],
+            "moves": [{"path": "", "destination": "pkg"}],
+            "pyproject": {
+                "project": "internal/demo/pyproject.toml",
+                "base": "pyproject.toml",
+            },
+        },
+    }
+    mapper = PathMapper(config=parse_config(raw))
+
+    with pytest.raises(ImportRequestError, match="excluded or unmapped"):
+        _ = mapper.source_path("pkg/pyproject.toml", action="created")
 
 
 def test_import_public_edit_maps_moved_path_to_original_source(tmp_path: Path):
@@ -6660,10 +6642,13 @@ def test_tree_snapshot_skips_a_copybarista_metadata_file(tmp_path: Path):
     [
         ({"include": ["**"]}, ".git/config", "modified", "excluded or unmapped"),
         (
-            {"include": ["**"], "pyproject": {"delta": ".export/pyproject.delta.toml"}},
+            {
+                "include": ["**"],
+                "pyproject": {"project": "own.toml", "base": "base.toml"},
+            },
             "pyproject.toml",
             "deleted",
-            r"rendered from \.export/pyproject\.delta\.toml and cannot be deleted",
+            r"rendered from own\.toml and cannot be deleted",
         ),
         (
             {
@@ -7467,7 +7452,7 @@ def test_reproduces_compares_the_render_only_when_both_hold_it(
         tmp_path,
         files={
             "include": ["**"],
-            "pyproject": {"delta": ".export/pyproject.delta.toml"},
+            "pyproject": {"project": "own.toml", "base": "base.toml"},
         },
     )
 
@@ -8735,7 +8720,7 @@ def test_path_mapper_maps_ordinary_paths_beside_a_rendered_pyproject() -> None:
             "workflow": {"source_root": ""},
             "files": {
                 "include": ["**"],
-                "pyproject": {"delta": ".export/pyproject.delta.toml"},
+                "pyproject": {"project": "own.toml", "base": "base.toml"},
             },
         },
     )
@@ -9007,7 +8992,7 @@ def test_a_conflicting_pyproject_edit_is_reported_as_a_merged_conflict(
     )
     change = ImportChange(
         public="pyproject.toml",
-        source="internal/demo/pyproject.delta.toml",
+        source="internal/demo/pyproject.toml",
         action="modified",
     )
 

@@ -2584,13 +2584,9 @@ def test_copybaristas_own_export_workflow_watches_its_source_once():
 
 def test_export_workflow_watches_every_export_input():
     """A file outside the source root that the export reads starts the export."""
-    workflow = export_workflow(
-        _settings(),
-        inputs=("pyproject.toml", "shared/exports.delta.toml", "lib/util.py"),
-    )
+    workflow = export_workflow(_settings(), inputs=("pyproject.toml", "lib/util.py"))
 
     assert '      - "pyproject.toml"' in workflow
-    assert '      - "shared/exports.delta.toml"' in workflow
     assert '      - "lib/util.py"' in workflow
     # The private negatives still close the list, so no input re-includes them.
     assert workflow.index('"lib/util.py"') < workflow.index('"!**/*private*"')
@@ -2598,21 +2594,18 @@ def test_export_workflow_watches_every_export_input():
 
 def test_export_inputs_name_every_file_the_export_reads(tmp_path: Path):
     (tmp_path / "pyproject.toml").write_text("a = 1\n", encoding="utf-8")
-    (tmp_path / "shared.delta.toml").write_text("", encoding="utf-8")
     (tmp_path / "lib/files").mkdir(parents=True)
     (tmp_path / "lib/util.py").write_text("", encoding="utf-8")
     package = tmp_path / "packages/configgle"
     package.mkdir(parents=True)
-    (package / "pyproject.delta.toml").write_text(
-        '[pyproject]\nbase = "pyproject.toml"\nextends = ["shared.delta.toml"]\n',
-        encoding="utf-8",
-    )
+    (package / "pyproject.toml").write_text("", encoding="utf-8")
     config = package / "copy.barista.toml"
     config.write_text(
         '[workflow]\nsource_root = "packages/configgle"\n\n[files]\n'
         '\n[[files.copy]]\nsource = "lib/util.py"\ndestination = "util.py"\n'
         '\n[[files.copy]]\nsource = "lib/files"\ndestination = "files"\n'
-        '\n[files.pyproject]\ndelta = "packages/configgle/pyproject.delta.toml"\n',
+        '\n[files.pyproject]\nproject = "packages/configgle/pyproject.toml"\n'
+        'base = "pyproject.toml"\n',
         encoding="utf-8",
     )
 
@@ -2625,9 +2618,8 @@ def test_export_inputs_name_every_file_the_export_reads(tmp_path: Path):
     assert inputs == (
         "lib/util.py",
         "lib/files/**",
-        "packages/configgle/pyproject.delta.toml",
+        "packages/configgle/pyproject.toml",
         "pyproject.toml",
-        "shared.delta.toml",
         "uv.lock",
     )
     assert "uv.lock" not in export_inputs(
@@ -2640,11 +2632,7 @@ def test_export_inputs_name_every_file_the_export_reads(tmp_path: Path):
 def test_export_workflow_lists_an_input_once():
     workflow = export_workflow(
         _settings(export_watch_paths=("AI_POLICY.md", "lib/files/**")),
-        inputs=(
-            "AI_POLICY.md",
-            "lib/files/**",
-            "packages/configgle/pyproject.delta.toml",
-        ),
+        inputs=("AI_POLICY.md", "lib/files/**", "packages/configgle/pyproject.toml"),
     )
 
     assert workflow.count('"AI_POLICY.md"') == 1
@@ -2658,8 +2646,8 @@ def test_export_workflow_skips_an_input_a_watch_glob_covers():
     )
 
     assert "lib/testing/runner.py" not in workflow
-    # The source root's own ``packages/configgle/**`` already covers the delta.
-    assert "packages/configgle/pyproject.delta.toml" not in workflow
+    # The source root's own ``packages/configgle/**`` already covers its own file.
+    assert "packages/configgle/pyproject.toml" not in workflow
 
 
 def test_export_workflow_watches_additional_source_paths():

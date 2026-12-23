@@ -1,15 +1,13 @@
-"""Derive the delta that renders a target ``pyproject.toml`` from its base.
+"""Derive the operations that turn one ``pyproject.toml``'s values into another's.
 
-``derive(base, target)`` is the inverse of ``delta_render.render``: it writes the
-fewest operations, each carrying only the comment lines it changes, such that
-``render(base, derive(base, target)) == target``. Both files are split by
-``toml_lines``, so each comment and blank line is compared where it sits, as part
-of the key or table that owns it.
+A public edit reaches the source as two whole files, before and after it. This module
+writes the difference as the operations ``delta_render`` applies, so the same edit can
+be replayed onto a file whose comments, or other keys, the public never saw.
 
-The order of operations follows the target. A table the target moved, or entries
-it reordered, are stated whole: the delta syntax places a new key or table, it
-does not move an old one. ``PyprojectSource.fold`` re-renders every derivation
-and rejects one that does not reproduce its target.
+The order of operations follows the target. A table the target moved, or entries it
+reordered, are stated whole: the operations place a new key or table, they do not move
+an old one. ``PyprojectSource.fold`` renders what they produce and rejects an edit that
+does not come back.
 """
 
 from __future__ import annotations
@@ -19,7 +17,6 @@ from typing import TYPE_CHECKING, Final
 
 import itertools
 
-from copybarista.delta_render import DeltaError, render
 from copybarista.toml_layout import layout, uncommented
 from copybarista.toml_lines import (
     Block,
@@ -42,33 +39,6 @@ if TYPE_CHECKING:
 
 _CLEAR: Final = "# (clear)\n"
 _OPS: Final = ("+", "-", "!", "=", "^")
-
-
-def derive(base: str, target: str) -> str:
-    """Return the delta text that renders ``target`` from ``base``.
-
-    Args:
-      base: The document the delta applies to.
-      target: The document the delta must produce.
-
-    Returns:
-      delta: The operations as delta text; empty when the two agree.
-
-    """
-    old, new = parse(base), parse(target)
-    restated = _restated_arrays(old.blocks, new.blocks)
-    listed = {
-        p for p in restated if _array_ops(old.blocks, new.blocks, path=p) is not None
-    }
-    # The shortest spelling first: arrays as ``-``/``+`` lists, new tables on the
-    # default lead. Each is kept only if it renders the target; the last states
-    # every changed array and lead whole.
-    tries = ((listed, False), (set[KeyPath](), False))
-    for chosen, exact in tries:
-        delta = _derived(old, new, restated=restated, listed=chosen, exact=exact)
-        if _renders(base, delta, target=target):
-            return delta
-    return _derived(old, new, restated=restated, listed=set(), exact=True)
 
 
 def derive_values(base: str, target: str) -> str:
@@ -94,10 +64,7 @@ def derive_values(base: str, target: str) -> str:
     commented = parse(base)
     old = _with_base_comments(commented, parse(uncommented(base)))
     new = _with_base_comments(commented, parse(uncommented(target)))
-    restated = _restated_arrays(old.blocks, new.blocks)
-    # pragma: no mutate[truthiness] start -- Only `_stated`'s `elif exact:` reads it, as a truth test.
-    return _derived(old, new, restated=restated, listed=set(), exact=False)
-    # pragma: no mutate end
+    return _blocks(old.blocks, new.blocks)
 
 
 # A table emptied of every key is stated whole, so it takes the lines above its header
@@ -187,82 +154,14 @@ def _with_list_comments(before: ListValue, after: ListValue, *, entry: Entry) ->
     return replace(entry, text=edited.text())
 
 
-def _renders(base: str, delta: str, *, target: str) -> bool:
-    try:
-        return render(base, delta) == target
-    except DeltaError:
-        return False
-
-
-def _derived(
-    old: Document,
-    new: Document,
-    *,
-    restated: set[KeyPath],
-    listed: set[KeyPath],
-    exact: bool,
-) -> str:
-    """Return the delta text, writing each array in ``listed`` as list operations."""
-    body = _blocks(
-        old.blocks,
-        new.blocks,
-        restated=restated,
-        listed=listed,
-        exact=exact,
-    )
-    preamble = _preamble(old.preamble, new.preamble)
-    footer = _run(old.footer, new.footer)
-    if not body and not preamble:
-        return "".join(footer)
-    if footer and not body:
-        # A comment-only delta reads as a preamble when a blank line closes it.
-        body = "\n"
-    elif footer or body.endswith(_CLEAR):
-        # Closes the last table, so its tail stays a tail and the footer a footer.
-        body += "\n"
-    if body.startswith("\n") and new.preamble and not preamble:
-        # Without a preamble in the delta, a blank line atop it reads as nothing:
-        # an exact lead opening the body needs the preamble stated above it.
-        preamble = _preamble((), new.preamble)
-    return "".join((*preamble, body, *footer))
-
-
-# The parser reads a preamble as comments closed by one blank line, so the delta's
-# preamble is always that shape: its comments, or a lone clear marker to remove one.
-def _preamble(old: tuple[str, ...], new: tuple[str, ...]) -> tuple[str, ...]:
-    """Return the delta lines that turn preamble ``old`` into ``new``."""
-    if old == new:
-        return ()
-    comments = tuple(line for line in new if line.strip())
-    return (*(comments or (_CLEAR,)), "\n")
-
-
-# A run of comment lines alone is written as is; any other is stated exactly, closed by
-# the clear marker.
-def _run(old: tuple[str, ...], new: tuple[str, ...]) -> tuple[str, ...]:
-    """Return the lines that turn run ``old`` into ``new``: none when they agree."""
-    if old == new:
-        return ()
-    if new and all(line.strip() for line in new):
-        return new
-    return (*new, _CLEAR)
-
-
 # Kept tables are edited in place. A table the target moved among the others is deleted
 # and stated again; render places a new table after its nearest relative, so the
 # derivation is checked by rendering it, never assumed.
-def _blocks(
-    old: tuple[Block, ...],
-    new: tuple[Block, ...],
-    *,
-    restated: set[KeyPath],
-    listed: set[KeyPath],
-    exact: bool,
-) -> str:
-    """Return the delta text, writing each array in ``listed`` as list operations."""
-    stated = restated - listed
-    old_ids = [i for i in _ids(old) if not _array_id(i, restated)]
-    new_ids = [i for i in _ids(new) if not _array_id(i, restated)]
+def _blocks(old: tuple[Block, ...], new: tuple[Block, ...]) -> str:
+    """Return the operations turning ``old`` into ``new``."""
+    stated = _restated_arrays(old, new)
+    old_ids = [i for i in _ids(old) if not _array_id(i, stated)]
+    new_ids = [i for i in _ids(new) if not _array_id(i, stated)]
     gone = [p for p in stated if not any(b.path == p and b.array for b in new)]
     moved = _moved(old_ids, new_ids)
     deleted = [i[0] for i in old_ids if i not in new_ids and i[0]]
@@ -284,17 +183,12 @@ def _blocks(
     for path in _roots([*deleted, *(i[0] for i in emptied)]):
         at = _owner(path, headed=headed)
         extras.setdefault(at, []).append(f"{_op_key('!', path[len(at) :])} = true\n")
-    for path in sorted(listed):
-        at = _owner(path, headed=headed)
-        extras.setdefault(at, []).extend(_array_ops(old, new, path=path, at=at) or [])
     parts: list[str] = []
     for block, ident in zip(new[1:], _ids(new)[1:], strict=True):
-        if ident[0] in gone or (ident[0] in listed and _array_id(ident, listed)):
-            continue
         if _array_id(ident, stated) or ident not in old_ids or ident in moved:
             own = [] if block.array else extras.pop(block.path, [])
             lead = _first_lead(old, block, stated=stated)
-            parts.append(_stated(block, base=lead, exact=exact, extra=own))
+            parts.append(_stated(block, base=lead, exact=False, extra=own))
         elif ident in emptied:
             parts.append(_stated(block, base=None, exact=True, extra=[]))
         else:
@@ -333,59 +227,6 @@ def _first_lead(
         return None
     first = next((b for b in old if b.array and b.path == block.path), None)
     return None if first is None else first.lead
-
-
-def _array_ops(
-    old: tuple[Block, ...],
-    new: tuple[Block, ...],
-    *,
-    path: KeyPath,
-    at: KeyPath = (),
-) -> list[str] | None:
-    """Return ``-path``/``+path`` lines for an array of tables, or None if they cannot."""
-    before = [b for b in old if b.path[: len(path)] == path and b.path]
-    after = [b for b in new if b.path[: len(path)] == path and b.path]
-    if not after or not all(b.path == path and b.array for b in (*before, *after)):
-        return None
-    # Elements compare by what they hold, not the lines above them, so a repeat
-    # under another lead is still a repeat; only the ones a list names need an
-    # inline spelling.
-    old_texts = [_held(b) for b in before]
-    new_texts = [_held(b) for b in after]
-    if _repeats(old_texts) or _repeats(new_texts):
-        return None
-    kept = [t for t in old_texts if t in new_texts]
-    if not kept or new_texts[: len(kept)] != kept:
-        return None
-    removed = [_inline(b) for b in before if _held(b) not in new_texts]
-    added = [b for b in after if _held(b) not in old_texts]
-    spelled = [_inline(b) for b in added]
-    if any(b.lead != ("\n",) or b.tail for b in added):
-        return None
-    if None in removed or None in spelled:
-        return None
-    key = path[len(at) :]
-    lines: list[str] = []
-    if removed:
-        lines.append(f"{_op_key('-', key)} = [{', '.join(map(str, removed))}]\n")
-    if added:
-        lines.append(f"{_op_key('+', key)} = [{', '.join(map(str, spelled))}]\n")
-    return lines
-
-
-def _held(block: Block) -> str:
-    return replace(block, lead=()).text()
-
-
-def _inline(block: Block) -> str | None:
-    """Return a plain element as an inline table, or None if it holds a comment."""
-    if block.header != f"[[{spell(block.path)}]]\n":
-        return None
-    if any(
-        e.lead or "\n" in e.text.rstrip("\n") or "#" in e.text for e in block.entries
-    ):
-        return None
-    return "{" + ", ".join(e.text.strip() for e in block.entries) + "}"
 
 
 def _emptied(old: Block, block: Block, *, new: tuple[Block, ...]) -> bool:
@@ -564,9 +405,6 @@ def _table_ops(old: Block, new: Block) -> str:
                 and not any(key in old_keys for key in new_keys[index + 1 :]),
             ),
         )
-    if tail := _tail(old.tail, new.tail):
-        # A blank line under them is what makes these lines the table's tail.
-        lines.extend((*tail, "\n"))
     return "".join(lines)
 
 
@@ -574,13 +412,6 @@ def _anchor(before: list[KeyPath], old_keys: list[KeyPath]) -> KeyPath:
     """Return the base key a new entry follows; ``()`` for the start of the table."""
     kept = [key for key in before if key in old_keys]
     return kept[-1] if kept else ()
-
-
-def _tail(old: tuple[str, ...], new: tuple[str, ...]) -> tuple[str, ...]:
-    """Return a table's new closing comments, closed by the clear marker."""
-    if old == new:
-        return ()
-    return (*new, _CLEAR)
 
 
 def _entry_ops(old: Entry, new: Entry) -> list[str]:
