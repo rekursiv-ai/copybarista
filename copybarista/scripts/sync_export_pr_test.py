@@ -3474,16 +3474,16 @@ def test_upstream_exports_skip_a_sibling_that_tracks_this_export(
             ),
         )
     (source_dir / "base.toml").write_text('[project]\nname = "x"\n', encoding="utf-8")
-    (source_dir / "src/typings/delta.toml").write_text(
+    (source_dir / "src/typings/pyproject.toml").write_text(
         "[tool.uv.sources]\n"
-        'me = { git = "https://github.com/rekursiv-ai/self", branch = "main" }\n'
-        "\n"
-        "[pyproject]\n"
-        'base = "base.toml"\n',
+        'me = { git = "https://github.com/rekursiv-ai/self", branch = "main" }\n',
         encoding="utf-8",
     )
     with (source_dir / "src/typings/copy.barista.toml").open("a") as config:
-        config.write('\n[files.pyproject]\ndelta = "src/typings/delta.toml"\n')
+        config.write(
+            '\n[files.pyproject]\nproject = "src/typings/pyproject.toml"\n'
+            'base = "base.toml"\n',
+        )
 
     workflows = _upstream_export_workflows(
         pyproject=pyproject,

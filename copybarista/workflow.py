@@ -17,10 +17,8 @@ import shutil
 import stat
 import time
 
-from treekle import ReadError
-
 from copybarista.commands import CommandRunner, resolve_executable
-from copybarista.config import FileMove, FileWrite, WorkflowConfig
+from copybarista.config import FileMove, FileSelection, FileWrite, WorkflowConfig
 from copybarista.delta_render import DeltaError
 from copybarista.errors import ExportError
 from copybarista.globs import GlobSet
@@ -136,7 +134,7 @@ class WorkflowRunner:
                 _render_pyproject(
                     source_ref=source_ref,
                     staging=staging,
-                    delta=self.config.files.pyproject,
+                    files=self.config.files,
                 ),
             )
         entries_tuple = tuple(entries)
@@ -324,8 +322,9 @@ def _copy_additional(
     if source_path.is_file() or source_path.is_symlink():
         if versioned is not None and source_path not in versioned:
             raise ExportError(f"Copied source is ignored by git: {source}")
-        if matcher.matches(source_path.name) and PurePosixPath(source) != PurePosixPath(
-            withheld,
+        if (
+            matcher.matches(source_path.name)
+            and PurePosixPath(source).as_posix() != withheld
         ):
             _validate_symlink(path=source_path, source_root=source_path.parent)
             return (
@@ -392,19 +391,26 @@ def _write_generated(staging: Path, file_write: FileWrite) -> _StagedFile:
     )
 
 
-def _render_pyproject(*, source_ref: Path, staging: Path, delta: str) -> _StagedFile:
-    """Render the export's root ``pyproject.toml`` from its delta."""
+def _render_pyproject(
+    *,
+    source_ref: Path,
+    staging: Path,
+    files: FileSelection,
+) -> _StagedFile:
+    """Render the export's root ``pyproject.toml`` from the project file and base."""
     dest = staging / "pyproject.toml"
     if dest.exists() or dest.is_symlink():
         raise ExportError(
-            f"Export destination already exists: pyproject.toml from {delta}",
+            f"Export destination already exists: pyproject.toml from {files.pyproject}",
         )
     try:
-        text = PyprojectSource.load(source_ref / delta, source_ref=source_ref).render()
-    except (OSError, DeltaError, ReadError) as err:
-        raise ExportError(f"Cannot render pyproject.toml from {delta}: {err}") from err
+        text = PyprojectSource.load(files, source_ref=source_ref).render()
+    except (OSError, DeltaError) as err:
+        raise ExportError(
+            f"Cannot render pyproject.toml from {files.pyproject}: {err}",
+        ) from err
     dest.write_bytes(text.encode())
-    return _StagedFile(source=delta, destination="pyproject.toml")
+    return _StagedFile(source=files.pyproject, destination="pyproject.toml")
 
 
 def _copy_to_staging(source: Path, destination: Path) -> None:

@@ -201,10 +201,17 @@ class FileSelection:
 
     use_default_python_excludes: bool = False
 
-    # Repo-relative ``pyproject.delta.toml``; the export's root ``pyproject.toml`` is
-    # rendered from it (``copybarista.pyproject``), and import folds a public
-    # edit of that file back into it. Empty ships no rendered ``pyproject.toml``.
+    # Repo-relative ``pyproject.toml`` the package keeps in the source checkout. The
+    # export's root ``pyproject.toml`` is this file merged over ``pyproject_base``
+    # (``copybarista.pyproject``), and import writes a public edit back into it.
+    # Empty ships no rendered ``pyproject.toml``.
     pyproject: str = ""
+
+    # Repo-relative ``pyproject.toml`` holding what every package shares.
+    pyproject_base: str = ""
+
+    # Ordered ``(before, after)`` text replaced in the base before the merge.
+    pyproject_replace: tuple[tuple[str, str], ...] = ()
 
     def effective_exclude(self) -> tuple[str, ...]:
         """Return exclude patterns with default Python artifacts prepended.
@@ -508,6 +515,11 @@ def parse_config(raw: dict[str, object]) -> WorkflowConfig:
         for idx, entry in enumerate(_list(files, "moves"), start=1)
     )
     _validate_moves_injective(moves)
+    pyproject, pyproject_base, pyproject_replace = (
+        _parse_pyproject(_table(files, "pyproject"))
+        if "pyproject" in files
+        else ("", "", ())
+    )
     selection = FileSelection(
         include=tuple(
             _glob_list(
@@ -536,9 +548,9 @@ def parse_config(raw: dict[str, object]) -> WorkflowConfig:
             _parse_file_relocation(idx=idx, raw_relocation=entry)
             for idx, entry in enumerate(_list(files, "relocated"), start=1)
         ),
-        pyproject=_parse_pyproject(_table(files, "pyproject"))
-        if "pyproject" in files
-        else "",
+        pyproject=pyproject,
+        pyproject_base=pyproject_base,
+        pyproject_replace=pyproject_replace,
     )
 
     transforms = tuple(
@@ -629,7 +641,14 @@ def workflow_to_toml(config: WorkflowConfig) -> str:
         lines.append(f"content = {_toml_string(file_write.content)}")
     if config.files.pyproject:
         lines.extend(["", "[files.pyproject]"])
-        lines.append(f"delta = {_toml_string(config.files.pyproject)}")
+        lines.append(f"project = {_toml_string(config.files.pyproject)}")
+        lines.append(f"base = {_toml_string(config.files.pyproject_base)}")
+        if config.files.pyproject_replace:
+            lines.extend(["", "[files.pyproject.replace]"])
+            lines.extend(
+                f"{_toml_string(before)} = {_toml_string(after)}"
+                for before, after in config.files.pyproject_replace
+            )
     for relocation in config.files.relocated:
         lines.extend(["", "[[files.relocated]]"])
         lines.append(f"public = {_toml_string(relocation.public)}")
@@ -816,15 +835,26 @@ def _parse_file_copy(idx: int, raw_copy: object) -> FileCopy:
     )
 
 
-def _parse_pyproject(raw: dict[str, object]) -> str:
-    """Parse ``[files.pyproject]`` into its repo-relative delta path."""
-    _check_keys(raw, {"delta"}, "files.pyproject")
-    delta = _relative_path(_string(raw, "delta", default=""), "files.pyproject.delta")
-    if not delta:
-        raise ConfigError("files.pyproject needs a non-empty delta")
-    # Staging and import withhold the delta by comparing paths as strings, so one
-    # spelling (``./x``, ``a//x`` and ``a/./x`` are all ``a/x``) must reach them.
-    return PurePosixPath(delta).as_posix()
+def _parse_pyproject(
+    raw: dict[str, object],
+) -> tuple[str, str, tuple[tuple[str, str], ...]]:
+    """Parse ``[files.pyproject]`` into its project path, base path, and replacements."""
+    _check_keys(raw, {"project", "base", "replace"}, "files.pyproject")
+    paths: list[str] = []
+    for key in ("project", "base"):
+        path = _relative_path(_string(raw, key, default=""), f"files.pyproject.{key}")
+        if not path:
+            raise ConfigError(f"files.pyproject needs a non-empty {key}")
+        # Staging and import withhold the project file by comparing paths as strings,
+        # so one spelling (``./x``, ``a//x`` and ``a/./x`` are all ``a/x``) must reach
+        # them.
+        paths.append(PurePosixPath(path).as_posix())
+    replacements = _table(raw, "replace", default={})
+    return (
+        paths[0],
+        paths[1],
+        tuple((before, _string(replacements, before)) for before in replacements),
+    )
 
 
 def _parse_file_relocation(idx: int, raw_relocation: object) -> FileRelocation:

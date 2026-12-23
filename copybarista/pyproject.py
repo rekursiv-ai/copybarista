@@ -1,61 +1,32 @@
-"""Render a package's ``pyproject.toml`` from a base file plus a delta.
+"""Render a package's public ``pyproject.toml`` from two plain ones.
 
-The delta (``pyproject.delta.toml``) states only how the package differs from
-the base, usually the source repository's root ``pyproject.toml``. Every
-operation edits the base's lines in place; a line no operation names is kept as
-written, so the render reads like a hand edit of the base.
+The *base*, usually the source repository's root ``pyproject.toml``, holds what every
+package shares. The *project file*, the package's own ``pyproject.toml`` in the source
+checkout, holds what describes that package. Both are ordinary TOML that the source
+repository's own tools read. The public file is the base with the project file merged
+over it, key by key: where both state a key, the project file's value stands.
 
-Operations, by key spelling:
+What only one side should see is marked, in either file:
 
-- ``key = value``: replace the value in place, or add the key at the end of its
-  table. A ``[table]`` merges key by key into the base's table.
-- ``"!key" = true``: delete the key or table, with the comment lines it owns.
-  Beside ``key`` itself in the same delta, it replaces the table whole.
-- ``"+key" = [...]``: append entries to a list, in the list's own layout;
-  ``[["+key"]]`` appends a table to an array of tables.
-- ``"-key" = [...]``: remove entries from a list by content; ``[["-key"]]``
-  removes the first matching table, or inline table, from it.
-- ``[[key]]`` with no operation states the array of tables whole: the base's
-  elements go, the delta's take their place.
-- ``"^anchor".key = value``: add ``key`` right after ``anchor`` in its table;
-  ``"^".key`` adds it first.
-- ``"=key"``: a key whose own name starts with one of ``+-!=^``.
+- Lines from ``# copybarista:internal:start`` to ``# copybarista:internal:end``, and
+  each line ending in ``# copybarista:internal``, never ship.
+- Lines from ``# copybarista:external:start`` to ``# copybarista:external:end``, and
+  each line ending in ``# copybarista:external``, are comments in the source checkout
+  and ship uncommented. A project file states its public checker settings this way: a
+  live ``[tool.ruff]`` there would hide the root's from ruff.
 
-Comments ride along. Each comment and blank line belongs to the key or table
-below it, or closes the table above it when a blank line follows (see
-``toml_lines``):
+The config may also name text to replace in the base, such as a placeholder for the
+package's name.
 
-- The comment lines above a delta key or ``[header]`` replace the base's; the
-  blank lines opening the base's lead stay, so the delta's own blank lines are
-  only layout. With no comment, the base's lead stays. A new key or table takes
-  the delta's lead as written; a new table with none gets one blank line.
-- A ``# (clear)`` line as the last line above a delta key or ``[header]`` states
-  the lead exactly: the lines before it, blank ones included, or none. Last, so
-  it never opens the delta, where a comment and a blank line read as preamble.
-  Above a ``[header]`` that follows another operation, the first blank line only
-  separates the two and is not part of the lead.
-- A replaced value takes the delta's trailing comment, or none. A ``[header]``
-  keeps its trailing comment unless the delta's carries one; ``# (clear)`` there
-  removes it.
-- Comments directly under a delta table's last key, closed by a blank line,
-  replace that table's closing comments; ending them with ``# (clear)`` states
-  them exactly, a lone one removes them.
-- The delta's opening comment block, closed by a blank line, replaces the file's
-  preamble; a lone ``# (clear)`` there removes it. Its closing comments replace
-  the footer. A delta of comments alone is a preamble when a blank line ends it,
-  else a footer.
+A comment above a key or table goes with it. A key the project file replaces takes that
+file's comment, or keeps the base's when it gives none.
 
-Its ``[pyproject]`` table holds settings: ``base`` (the base file), ``extends``
-(shared deltas applied first, in order), and ``rename`` (text substitutions
-applied to the document a layer receives, before its own operations, which are
-therefore written in the renamed spelling). Paths are relative to the source
-checkout root.
-
-Export renders the file (``PyprojectSource.render``); import folds a public edit
-back into the delta (``PyprojectSource.fold``), so only the delta is stored. When
-the source changed since the export the edit started from, the edit is replayed
-key by key onto the current render (``PyprojectSource.merge``); only a value both
-sides changed conflicts.
+Export renders the file (``PyprojectSource.render``); import writes a public edit back
+into the project file (``PyprojectSource.fold``). A public edit to anything else, a
+shared setting or an external one, is refused: it would change every package, or lines
+that are comments here. When the source changed since the export the edit started from,
+the edit is replayed key by key onto the current render (``PyprojectSource.merge``);
+only a value both sides changed conflicts.
 
 Comments are maintained in the source repository alone. A public edit may change,
 add, and delete keys, tables, and list entries: a deleted one takes the comment
@@ -68,106 +39,122 @@ rather than stored.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, cast
 
 import itertools
 import tomllib
 
-from treekle import from_plain
-
 from copybarista import delta_render
-from copybarista.config import load_config
-from copybarista.delta_derive import derive, derive_values
-from copybarista.delta_render import SETTINGS, DeltaError, render
+from copybarista.config import Transform, load_config
+from copybarista.delta_derive import derive_values
+from copybarista.delta_render import DeltaError, render, split_op
+from copybarista.errors import TransformError
 from copybarista.toml_layout import LayoutError, layout
-from copybarista.toml_lines import Document, LinesError, parse, value_key
+from copybarista.toml_lines import Document, KeyPath, LinesError, parse, value_key
+from copybarista.transforms import strip_source_text, uncomment_source_text
 
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from copybarista.config import FileSelection
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PyprojectSource:
-    """A delta and the shared document its extends chain renders it onto.
+    """The two files a package's public ``pyproject.toml`` is merged from.
 
     Attributes:
-      delta: The package's ``pyproject.delta.toml`` text.
-      shared: The base with every ``extends`` layer and the delta's ``rename``
-        applied: what the delta's operations edit.
+      shared: The base as it ships: private lines dropped, public ones uncommented,
+        and the config's replacements made.
+      project: The package's own ``pyproject.toml``, as stored.
 
     """
 
-    delta: str
     shared: str
+    project: str
 
     @classmethod
-    def load(cls, delta_path: Path, *, source_ref: Path) -> PyprojectSource:
-        """Read ``delta_path``, its ``extends`` chain, and its base.
+    def load(cls, files: FileSelection, *, source_ref: Path) -> PyprojectSource:
+        """Read the base and the project file ``files`` names.
 
         Args:
-          delta_path: The package's ``pyproject.delta.toml``.
-          source_ref: Source checkout root the settings' paths are relative to.
+          files: The config's ``[files]``, with a ``pyproject``.
+          source_ref: Source checkout root both paths are relative to.
 
         Returns:
-          source: The delta and the shared document it applies to.
+          source: The two files, the base as it ships.
 
         Raises:
-          DeltaError: A file is not UTF-8 TOML, or a layer edits what its base
-            lacks.
+          DeltaError: A file is not UTF-8 TOML, or leaves a marked block unclosed.
 
         """
-        delta = _read(delta_path)
-        settings = _settings(delta, source=str(delta_path))
-        document = _read(source_ref / from_plain(settings.get("base"), str))
-        for name in from_plain(settings.get("extends"), list[str], default=list[str]()):
-            layer = _read(source_ref / name)
-            document = render(_renamed(document, layer=layer, source=name), layer)
-        shared = _renamed(document, layer=delta, source=str(delta_path))
-        return cls(delta=delta, shared=shared)
+        shared = _public(
+            _read(source_ref / files.pyproject_base),
+            source=files.pyproject_base,
+        )
+        for old, new in files.pyproject_replace:
+            shared = shared.replace(old, new)
+        _parsed(shared, source=f"{files.pyproject_base} after its replacements")
+        project = _read(source_ref / files.pyproject)
+        # Read here, not at the render, so an unclosed block names its file.
+        _public(project, source=files.pyproject)
+        return cls(shared=shared, project=project)
 
     def render(self) -> str:
-        """Return the package's ``pyproject.toml`` text."""
-        return _one_newline(render(self.shared, self.delta))
+        """Return the package's public ``pyproject.toml`` text."""
+        own = _public(self.project, source="the project file")
+        return _one_newline(render(self.shared, own))
 
-    def fold(self, public: str) -> str:
-        """Return the delta text that renders ``public``, settings kept.
+    def fold(self, public: str) -> PyprojectSource:
+        """Return this source with ``public``'s edits written into the project file.
 
         Args:
           public: An edited ``pyproject.toml``, such as a public contribution.
 
         Returns:
-          delta: The new ``pyproject.delta.toml`` text.
+          source: This source with its new ``project``.
 
         Raises:
-          DeltaError: ``public`` is not TOML, carries the settings table, edits a
-            comment, blank line, or indent that no value edit explains, or holds a
-            value edit the delta cannot express.
+          DeltaError: ``public`` is not TOML, edits a comment, blank line, or indent
+            that no value edit explains, or edits what the project file does not hold.
 
         """
-        _value_edit(self.render(), public)
-        text = _with_settings(derive(self.shared, public), settings=self.delta)
-        rendered = _one_newline(render(self.shared, text))
+        shipped = self.render()
+        edit = _value_edit(shipped, public)
+        # What an external block states is a comment here, so no edit can reach it.
+        own = _paths(_shipped_live(self.project, source="the project file"))
+        known = _paths(shipped)
+        for path in _edited(edit):
+            if not _is_owned(path, own=own, known=known):
+                raise DeltaError(
+                    f"The public pyproject.toml edits {'.'.join(path)!r}, which the "
+                    "package's own pyproject.toml does not hold; it is maintained in "
+                    "the source repository, so propose that change there",
+                )
+        folded = replace(self, project=render(self.project, edit))
+        rendered = folded.render()
         if not same_render(rendered, public):
             raise DeltaError(
-                "The folded delta does not reproduce the public pyproject.toml; "
-                f"first difference at {_first_difference(rendered, public)}",
+                "The folded project file does not reproduce the public "
+                "pyproject.toml; first difference at "
+                f"{_first_difference(rendered, public)}",
             )
-        return text
+        return folded
 
     # The contributor edited the public base, not this render: the source may have
     # changed since that export. Their edit is replayed key by key onto this render,
     # so source drift beside it, a comment or a key, survives without a conflict.
-    def merge(self, *, base: str, head: str) -> str:
-        """Return the delta rendering the public edit of ``base`` into ``head`` here.
+    def merge(self, *, base: str, head: str) -> PyprojectSource:
+        """Return this source with the public edit of ``base`` into ``head`` folded in.
 
         Args:
           base: The exported ``pyproject.toml`` the contributor started from.
           head: Their edit of it.
 
         Returns:
-          delta: The new ``pyproject.delta.toml`` text.
+          source: This source with its new ``project``.
 
         Raises:
           DeltaConflictError: The source changed a value the edit also changes, or
@@ -184,7 +171,7 @@ class PyprojectSource:
             )
         # The source already made every change the edit makes.
         if _content(current) == _content(head):
-            return self.delta
+            return self
         try:
             merged = _one_newline(render(current, edit))
         except DeltaError as err:
@@ -231,30 +218,24 @@ def rendered_pyproject(config_path: Path, *, source_ref: Path) -> str:
       text: The rendered file, or ``""`` when the config renders none.
 
     """
-    delta = load_config(config_path).files.pyproject
-    if not delta:
+    files = load_config(config_path).files
+    if not files.pyproject:
         return ""
-    return PyprojectSource.load(source_ref / delta, source_ref=source_ref).render()
+    return PyprojectSource.load(files, source_ref=source_ref).render()
 
 
-def pyproject_inputs(config_path: Path, *, source_ref: Path) -> tuple[str, ...]:
+def pyproject_inputs(config_path: Path) -> tuple[str, ...]:
     """Return the checkout-relative files a package's ``pyproject.toml`` renders from.
 
     Args:
       config_path: The package's ``copy.barista.toml``.
-      source_ref: Source checkout root.
 
     Returns:
-      paths: The delta, its base, and each ``extends`` layer; empty when the
-        config renders none.
+      paths: The project file and its base; empty when the config renders none.
 
     """
-    delta = load_config(config_path).files.pyproject
-    if not delta:
-        return ()
-    settings = _settings(_read(source_ref / delta), source=delta)
-    extends = from_plain(settings.get("extends"), list[str], default=list[str]())
-    return (delta, from_plain(settings.get("base"), str), *extends)
+    files = load_config(config_path).files
+    return (files.pyproject, files.pyproject_base) if files.pyproject else ()
 
 
 def _read(path: Path) -> str:
@@ -265,43 +246,83 @@ def _read(path: Path) -> str:
         raise DeltaError(f"Cannot parse {path}: {err}") from err
 
 
-def _settings(delta: str, *, source: str) -> dict[str, object]:
-    """Return the delta's ``[pyproject]`` settings."""
+def _public(text: str, *, source: str) -> str:
+    """Return ``text`` as it ships: private lines dropped, public ones uncommented."""
+    text = _shipped_live(text, source=source)
+    public = "# copybarista:external"
     try:
-        plain = tomllib.loads(delta)
-    except tomllib.TOMLDecodeError as err:
+        for start, end in ((f"{public}:start", f"{public}:end"), (public, "")):
+            text, _ = uncomment_source_text(
+                text,
+                Transform(
+                    id=source,
+                    type="uncomment",
+                    path=source,
+                    start=start,
+                    end=end,
+                ),
+            )
+    except TransformError as err:
         raise DeltaError(f"Cannot parse {source}: {err}") from err
-    return from_plain(
-        plain.get(SETTINGS),
-        dict[str, object],
-        default=dict[str, object](),
+    _parsed(text, source=source)
+    return text
+
+
+def _shipped_live(text: str, *, source: str) -> str:
+    """Return ``text`` without its private lines, the public ones still comments."""
+    private = "# copybarista:internal"
+    block = Transform(
+        id=source,
+        type="strip_block",
+        path=source,
+        start=f"{private}:start",
+        end=f"{private}:end",
     )
+    line = Transform(id=source, type="internal_lines", path=source, start=private)
+    try:
+        return strip_source_text(strip_source_text(text, block), line)
+    except TransformError as err:
+        raise DeltaError(f"Cannot parse {source}: {err}") from err
 
 
-def _renamed(document: str, *, layer: str, source: str) -> str:
-    """Apply ``layer``'s ``[pyproject.rename]`` substitutions to ``document``."""
-    rename = from_plain(
-        _settings(layer, source=source).get("rename"),
-        dict[str, str],
-        default=dict[str, str](),
-    )
-    for old, new in rename.items():
-        document = document.replace(old, new)
-    _parsed(document, source=f"the document after [{SETTINGS}.rename] {rename}")
-    return document
+def _paths(text: str) -> frozenset[KeyPath]:
+    """Return the path of every table and key ``text`` states, and of each parent."""
+    stated = [
+        (*block.path, *key)
+        for block in parse(text).blocks
+        for key in ((), *(entry.key for entry in block.entries))
+    ]
+    return frozenset(path[:n] for path in stated for n in range(len(path) + 1))
 
 
-# The settings follow the operations, as every delta file is written; the footer
-# stays last.
-def _with_settings(delta: str, *, settings: str) -> str:
-    """Return ``delta`` with the ``[pyproject]`` tables of ``settings`` added."""
-    own = _parsed(settings, source="the delta")
-    tables = "".join(b.text() for b in own.blocks if b.path[:1] == (SETTINGS,))
-    tables = tables.lstrip("\n")
-    folded = _parsed(delta, source="the folded delta")
-    body = "".join((*folded.preamble, *(b.text() for b in folded.blocks)))
-    joiner = "\n" if body.strip() else ""
-    return _one_newline(f"{body}{joiner}{tables}{''.join(folded.footer)}")
+def _edited(edit: str) -> list[KeyPath]:
+    """Return the path of each key and table the operations of ``edit`` name."""
+    paths: list[KeyPath] = []
+    for block in parse(edit).blocks:
+        at = (*block.path[:-1], split_op(block.path)[1][-1]) if block.path else ()
+        if block.header and (block.array or not block.entries):
+            paths.append(at)
+            continue
+        for entry in block.entries:
+            op, key = split_op(entry.key)
+            # An anchored key is named after the part holding its anchor.
+            paths.append((*at, *(split_op(key[1:])[1] if op == "^" else key)))
+    return paths
+
+
+# A key the project file states is edited there. A new one goes there too, unless the
+# deepest table it joins is one the project file lacks: that is the base's, and stating
+# part of ``[tool.ruff]`` in the project file would hide the rest from ruff.
+def _is_owned(
+    path: KeyPath,
+    *,
+    own: frozenset[KeyPath],
+    known: frozenset[KeyPath],
+) -> bool:
+    """Return whether an edit of ``path`` belongs in the project file."""
+    joined = (path[:n] for n in range(len(path), -1, -1))
+    # Every tool shares ``[tool]``, so a new tool's table joins no one's.
+    return next(at for at in joined if at in known and at != ("tool",)) in own
 
 
 # Comments come from the monorepo alone. A value edit moves only the lines it owns, so
@@ -309,12 +330,7 @@ def _with_settings(delta: str, *, settings: str) -> str:
 # export would carry it; dropped, it would silently revert.
 def _value_edit(shipped: str, public: str) -> str:
     """Return the value operations turning ``shipped`` into ``public``, comments aside."""
-    edited = _parsed(public, source="the public pyproject.toml")
-    # Settings name files in the source checkout; a public edit may not repoint them.
-    if any(block.path[:1] == (SETTINGS,) for block in edited.blocks):
-        raise DeltaError(
-            f"The public pyproject.toml may not carry a [{SETTINGS}] table",
-        )
+    _parsed(public, source="the public pyproject.toml")
     edit = derive_values(shipped, public)
     explained = _one_newline(delta_render.render(shipped, edit))
     if layout(explained) != layout(public):

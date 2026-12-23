@@ -701,7 +701,7 @@ def export_inputs(
             else file_copy.source
             for file_copy in load_config(config_path).files.copy
         ),
-        *pyproject_inputs(config_path, source_ref=source_ref),
+        *pyproject_inputs(config_path),
         # ``sync_export_pr._refresh_public_lockfile`` seeds the public lock from it.
         *(("uv.lock",) if settings.refresh_public_lockfile else ()),
     )

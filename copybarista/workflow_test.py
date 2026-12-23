@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, cast, override
+from pathlib import Path
+from typing import cast, override
 from unittest.mock import Mock
 
 import re
@@ -23,7 +23,6 @@ from copybarista.config import (
     GitDestination,
     Transform,
     WorkflowConfig,
-    parse_config,
 )
 from copybarista.errors import ExportError
 from copybarista.globs import GlobSet, Globstar
@@ -36,10 +35,6 @@ from copybarista.workflow import (
     _StagedFile,
     _write_generated,
 )
-
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def _config(
@@ -333,99 +328,80 @@ def test_workflow_runner_writes_generated_file(tmp_path: Path):
     ]
 
 
-def test_workflow_runner_reports_a_malformed_delta(tmp_path: Path):
+def test_workflow_runner_reports_a_malformed_project_file(tmp_path: Path):
     source_ref = tmp_path / "repo"
     (source_ref / "project").mkdir(parents=True)
     (source_ref / "pyproject.toml").write_text("a = 1\n", encoding="utf-8")
-    (source_ref / "project/pyproject.delta.toml").write_text(
-        'b = [\n[pyproject]\nbase = "pyproject.toml"\n',
-        encoding="utf-8",
-    )
+    (source_ref / "project/pyproject.toml").write_text("b = [\n", encoding="utf-8")
     config = replace(
         _config(),
-        files=replace(_config().files, pyproject="project/pyproject.delta.toml"),
+        files=replace(
+            _config().files,
+            pyproject="project/pyproject.toml",
+            pyproject_base="pyproject.toml",
+        ),
     )
 
     with pytest.raises(ExportError, match=r"Cannot render pyproject\.toml"):
         WorkflowRunner(config=config, source_ref=source_ref).stage(tmp_path / "stage")
 
 
-def test_workflow_runner_renders_pyproject_from_its_delta(tmp_path: Path):
+def test_workflow_runner_renders_pyproject_from_its_project_file(tmp_path: Path):
     source_ref = tmp_path / "repo"
     (source_ref / "project").mkdir(parents=True)
     (source_ref / "pyproject.toml").write_text('a = ["x"]\nb = 1\n', encoding="utf-8")
-    (source_ref / "project/pyproject.delta.toml").write_text(
-        '"+a" = ["y"]\nb = 2\n\n[pyproject]\nbase = "pyproject.toml"\n',
-        encoding="utf-8",
-    )
+    (source_ref / "project/pyproject.toml").write_text("b = 2\n", encoding="utf-8")
 
     staged = WorkflowRunner(
         config=replace(
             _config(),
             files=replace(
                 _config().files,
-                exclude=("pyproject.delta.toml",),
-                pyproject="project/pyproject.delta.toml",
+                pyproject="project/pyproject.toml",
+                pyproject_base="pyproject.toml",
             ),
         ),
         source_ref=source_ref,
     ).stage(tmp_path / "stage")
 
     assert (staged.root / "pyproject.toml").read_text(encoding="utf-8") == (
-        'a = ["x", "y"]\nb = 2\n'
+        'a = ["x"]\nb = 2\n'
     )
-    assert ("project/pyproject.delta.toml", "pyproject.toml") in (
+    assert ("project/pyproject.toml", "pyproject.toml") in (
         (entry.source, entry.destination) for entry in staged.files
     )
 
 
-@pytest.mark.parametrize("copy_source", ["project/.export", "./project/.export"])
-@pytest.mark.parametrize("exclude", [(), (".export/**",)])
-@pytest.mark.parametrize(
-    "spelling",
-    [
-        "project/.export/pyproject.delta.toml",
-        "./project/.export/pyproject.delta.toml",
-        "project//.export/pyproject.delta.toml",
-        "project/./.export/pyproject.delta.toml",
-    ],
-)
-def test_workflow_runner_never_ships_the_delta(
+@pytest.mark.parametrize("copies", [(), (FileCopy(source="project", destination="x"),)])
+def test_workflow_runner_never_ships_the_project_file(
     tmp_path: Path,
-    exclude: tuple[str, ...],
-    spelling: str,
-    copy_source: str,
+    copies: tuple[FileCopy, ...],
 ):
-    """The delta is an input to the render: no selection or copy may ship it."""
+    """The package's own file is an input to the render, wherever a rule selects it."""
     source_ref = tmp_path / "repo"
-    (source_ref / "project/.export").mkdir(parents=True)
+    (source_ref / "project").mkdir(parents=True)
     (source_ref / "pyproject.toml").write_text("a = 1\n", encoding="utf-8")
-    (source_ref / "project/.export/pyproject.delta.toml").write_text(
-        'a = 2\n\n[pyproject]\nbase = "pyproject.toml"\n',
-        encoding="utf-8",
+    (source_ref / "project/pyproject.toml").write_text("a = 2\n", encoding="utf-8")
+    (source_ref / "project/module.py").write_text("V = 1\n", encoding="utf-8")
+    config = _config(copies=copies)
+    config = replace(
+        config,
+        files=replace(
+            config.files,
+            moves=(FileMove(path="", destination="pkg"),),
+            pyproject="project/pyproject.toml",
+            pyproject_base="pyproject.toml",
+        ),
     )
-    (source_ref / "project/.export/SECURITY.md").write_text("s\n", encoding="utf-8")
-    config = _config(copies=(FileCopy(source="project/.export", destination="."),))
-    config = replace(config, files=replace(config.files, exclude=exclude))
-    raw: dict[str, object] = {
-        "workflow": {"source_root": "project"},
-        "files": {
-            "include": ["**"],
-            "exclude": list(exclude),
-            "copy": [{"source": copy_source, "destination": "."}],
-            "pyproject": {"delta": spelling},
-        },
-    }
-    config = replace(config, files=parse_config(raw).files)
 
     staged = WorkflowRunner(config=config, source_ref=source_ref).stage(
         tmp_path / "stage",
     )
 
-    shipped = {PurePosixPath(entry.destination).as_posix() for entry in staged.files}
-    assert {"pyproject.toml", "SECURITY.md"} <= shipped
-    assert not any(path.endswith("pyproject.delta.toml") for path in shipped)
-    assert not list(staged.root.rglob("pyproject.delta.toml"))
+    assert (staged.root / "pyproject.toml").read_text(encoding="utf-8") == ("a = 2\n")
+    assert [p.relative_to(staged.root) for p in staged.root.rglob("*.toml")] == [
+        Path("pyproject.toml"),
+    ]
 
 
 def test_workflow_runner_rejects_extra_copy_collision(tmp_path: Path):
@@ -542,7 +518,7 @@ def test_manifest_moves_continue_after_text_transforms() -> None:
 def test_copy_selection_continues_after_a_withheld_file(tmp_path: Path) -> None:
     source = tmp_path / "project"
     source.mkdir()
-    (source / "pyproject.delta.toml").write_text("private delta\n", encoding="utf-8")
+    (source / "pyproject.toml").write_text("private\n", encoding="utf-8")
     (source / "z.py").write_text("public module\n", encoding="utf-8")
     staging = tmp_path / "stage"
 
@@ -553,12 +529,12 @@ def test_copy_selection_continues_after_a_withheld_file(tmp_path: Path) -> None:
         matcher=GlobSet(include=("**",)),
         prefixer=MoveSequence(moves=()),
         source_prefix="project",
-        withheld="project/pyproject.delta.toml",
+        withheld="project/pyproject.toml",
     )
 
     assert entries == (_StagedFile(source="project/z.py", destination="z.py"),)
     assert (staging / "z.py").read_text(encoding="utf-8") == "public module\n"
-    assert not (staging / "pyproject.delta.toml").exists()
+    assert not (staging / "pyproject.toml").exists()
 
 
 def test_file_copies_share_an_existing_destination_directory(tmp_path: Path) -> None:
@@ -690,21 +666,17 @@ def test_workflow_runner_skips_a_file_copy_its_own_filter_excludes(tmp_path: Pat
     assert [entry.destination for entry in staged.files] == ["app.py"]
 
 
-def test_workflow_runner_rejects_a_selected_pyproject_beside_its_delta(tmp_path: Path):
+def test_workflow_runner_rejects_a_pyproject_another_rule_ships(tmp_path: Path):
     source_ref = tmp_path / "repo"
     (source_ref / "project").mkdir(parents=True)
     (source_ref / "pyproject.toml").write_text("b = 1\n", encoding="utf-8")
     (source_ref / "project/pyproject.toml").write_text("b = 3\n", encoding="utf-8")
-    (source_ref / "project/pyproject.delta.toml").write_text(
-        'b = 2\n\n[pyproject]\nbase = "pyproject.toml"\n',
-        encoding="utf-8",
-    )
 
     with pytest.raises(
         ExportError,
         match=re.escape(
             "Export destination already exists: pyproject.toml from "
-            "project/pyproject.delta.toml",
+            "project/pyproject.toml",
         ),
     ):
         WorkflowRunner(
@@ -712,8 +684,11 @@ def test_workflow_runner_rejects_a_selected_pyproject_beside_its_delta(tmp_path:
                 _config(),
                 files=replace(
                     _config().files,
-                    exclude=("pyproject.delta.toml",),
-                    pyproject="project/pyproject.delta.toml",
+                    copy=(
+                        FileCopy(source="pyproject.toml", destination="pyproject.toml"),
+                    ),
+                    pyproject="project/pyproject.toml",
+                    pyproject_base="pyproject.toml",
                 ),
             ),
             source_ref=source_ref,
