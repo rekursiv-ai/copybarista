@@ -309,7 +309,7 @@ def test_render_appends_to_a_list_with_no_closing_line():
 
 def test_fold_reports_malformed_public_toml_as_a_delta_error():
     source = PyprojectSource(shared="", project="a = 1\n")
-    with pytest.raises(DeltaError, match="public"):
+    with pytest.raises(DeltaError, match=r"^Cannot parse the public pyproject\.toml: "):
         source.fold("a = [\n")
 
 
@@ -501,7 +501,13 @@ def test_fold_rejects_a_delta_whose_render_loses_a_value(
         return exact(base, delta).replace("b = 2\n", "")
 
     monkeypatch.setattr(pyproject, "render", lossy)  # Fold's own render call.
-    with pytest.raises(DeltaError, match=r"line 3: public 'b = 2', render end of file"):
+    with pytest.raises(
+        DeltaError,
+        match=(
+            r"^The folded project file does not reproduce the public pyproject\.toml; "
+            r"first difference at line 3: public 'b = 2', render end of file$"
+        ),
+    ):
         source.fold("[t]\na = 1\nb = 2\n")
 
 
@@ -614,6 +620,50 @@ def test_fold_names_a_line_that_differs_only_in_indentation(
     monkeypatch.setattr(pyproject, "render", indented)
     with pytest.raises(DeltaError, match=r"line 3: public 'b = 2', render '  b = 2'"):
         source.fold("[t]\na = 1\nb = 2\n")
+
+
+@pytest.mark.parametrize(
+    ("public", "difference"),
+    [
+        # A line that differs only in spacing or its line break is spelling, so a later
+        # one is named.
+        (
+            "[t]\nX=2\n\nb = 1  # Y. \n",
+            r"line 4: public 'b = 1  # Y\. ', render 'b = 1'",
+        ),
+        (
+            "[t]\nX  =  2\n\nb = 1  # X\n",
+            r"line 4: public 'b = 1  # X', render 'b = 1'",
+        ),
+        ("[t]\nX=2\n\n\tb = 1\n", r"line 4: public '\\tb = 1', render 'b = 1'"),
+        (
+            "[t]\nX = 2\n\r\nb = 1  # Y\n",
+            r"line 4: public 'b = 1  # Y', render 'b = 1'",
+        ),
+        # So is a blank line only one file has, when a line after it differs too.
+        ("[t]\nX = 2\n\nb = 1\n\n# Y\n", r"line 6: public '# Y', render end of file"),
+    ],
+)
+def test_fold_names_the_first_line_that_differs_past_spelling(
+    public: str,
+    difference: str,
+):
+    source = PyprojectSource(shared="", project="[t]\nX = 1\n\nb = 1\n")
+    with pytest.raises(
+        DeltaError,
+        match=(
+            r"^The public pyproject\.toml edits a comment, blank line, or indent that no "
+            r"value edit explains; comments are maintained in the source repository, so "
+            rf"propose that change there\. First difference at {difference}$"
+        ),
+    ):
+        source.fold(public)
+
+
+def test_fold_names_a_dropped_comment_past_the_blank_line_above_it():
+    source = PyprojectSource(shared="a = 1\n\n# Y\n", project="")
+    with pytest.raises(DeltaError, match=r"line 3: public end of file, render '# Y'$"):
+        source.fold("a = 1\n")
 
 
 def test_fold_names_a_blank_line_closing_the_public_file():
@@ -934,6 +984,13 @@ def test_source_names_the_file_it_cannot_read(tmp_path: Path, project: str):
         PyprojectSource.load(files, source_ref=tmp_path)
 
 
+def test_source_names_a_base_it_cannot_read(tmp_path: Path):
+    files = _files(tmp_path)
+    (tmp_path / "pyproject.toml").write_text("a = [\n")
+    with pytest.raises(DeltaError, match=r"^Cannot parse pyproject\.toml: "):
+        PyprojectSource.load(files, source_ref=tmp_path)
+
+
 def test_source_reports_a_non_utf8_file(tmp_path: Path):
     files = _files(tmp_path)
     (tmp_path / "pyproject.toml").write_bytes(b'a = "\xff"\n')
@@ -950,8 +1007,20 @@ def test_source_reports_a_replacement_that_breaks_toml(tmp_path: Path):
 @pytest.mark.parametrize("marker", ["internal", "external"])
 def test_a_source_built_with_an_unclosed_block_says_where(marker: str):
     source = PyprojectSource(shared="", project=f"# copybarista:{marker}:start\n")
-    with pytest.raises(DeltaError, match=r"^Cannot parse the project file: "):
+    error = (
+        r"^Cannot parse the project file: "
+        r"Transformation 'the project file' did not find end marker"
+    )
+    with pytest.raises(DeltaError, match=error):
         source.render()
+    with pytest.raises(DeltaError, match=error):
+        source.fold("")
+
+
+@pytest.mark.parametrize("line", ["a = 1  ", "a = 1  # X"])
+def test_render_keeps_all_of_the_last_line(line: str):
+    source = PyprojectSource(shared=f"{line}\n\n", project="")
+    assert source.render() == f"{line}\n"
 
 
 def test_render_ends_in_one_newline():
@@ -1019,6 +1088,7 @@ def test_fold_writes_a_public_edit_into_the_project_file(
         ("z = 1", "z = 2", "tool.x.z"),
         ('lint = ["ruff"]\n', "", "groups.lint"),
         ("z = 1\n", "z = 1\n\n[tool.x.sub]\nk = 1\n", "tool.x.sub.k"),
+        ("z = 1\n", "z = 1\n\n[[tool.x.sub]]\nk = 1\n", "tool.x.sub"),
     ],
 )
 def test_fold_refuses_an_edit_the_project_file_does_not_hold(
@@ -1037,8 +1107,28 @@ def test_fold_refuses_an_edit_the_project_file_does_not_hold(
     )
     assert source.render() == public
     assert before in public
-    with pytest.raises(DeltaError, match=rf"edits '{re.escape(path)}', which"):
+    with pytest.raises(
+        DeltaError,
+        match=(
+            rf"^The public pyproject\.toml edits '{re.escape(path)}', which the "
+            r"package's own pyproject\.toml does not hold; it is maintained in the "
+            r"source repository, so propose that change there$"
+        ),
+    ):
         source.fold(public.replace(before, after, 1))
+
+
+def test_fold_refuses_a_shared_edit_after_an_array_the_project_file_may_add(
+    tmp_path: Path,
+):
+    source = PyprojectSource.load(_files(tmp_path), source_ref=tmp_path)
+    public = source.render().replace(
+        "[groups]\n",
+        '[[project.people]]\nname = "p"\n\n[groups]\n',
+    )
+    assert source.fold(public).render() == public
+    with pytest.raises(DeltaError, match=r"edits 'groups\.lint', which"):
+        source.fold(public.replace('["ruff"]', '["ruff", "typos"]'))
 
 
 def _doc(text: str) -> str:

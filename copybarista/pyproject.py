@@ -121,10 +121,10 @@ class PyprojectSource:
             that no value edit explains, or edits what the project file does not hold.
 
         """
-        shipped = self.render()
-        edit = _value_edit(shipped, public)
         # What an external block states is a comment here, so no edit can reach it.
         own = _paths(_shipped_live(self.project, source="the project file"))
+        shipped = self.render()
+        edit = _value_edit(shipped, public)
         known = _paths(shipped)
         for path in _edited(edit):
             if not _is_owned(path, own=own, known=known):
